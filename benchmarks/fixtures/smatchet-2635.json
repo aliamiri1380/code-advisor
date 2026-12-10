@@ -1,0 +1,55 @@
+{
+  "id": "smatchet-2635",
+  "repository": "alexandrosk0/Smatchet",
+  "change": 2635,
+  "review": 6211152281,
+  "split": "development",
+  "base": "99bf78e82ad375c588268b9fda4a42cc5e86fb51",
+  "head": "b2b11704c32cab05ee7920ac106edb516af82712",
+  "history_cutoff": "2026-12-06T14:14:57Z",
+  "patch_sha256": "4bdaf2121e33c452925a1e9a47960172aeb2ca2b62c0057b44cd9ce9656d8c31",
+  "forge": "github",
+  "git_url": "https://github.com/alexandrosk0/Smatchet.git",
+  "review_url": "https://github.com/alexandrosk0/Smatchet/pull/2635#pullrequestreview-6211152281",
+  "files": 4,
+  "insertions": 1056,
+  "deletions": 53,
+  "findings": [
+    {
+      "id": "4817149437",
+      "kind": "inline",
+      "url": "https://github.com/alexandrosk0/Smatchet/pull/2635#discussion_r4817149437",
+      "path": ".github/actions/cr-finding-gate/action.yml",
+      "side": "head",
+      "line": 1154,
+      "text": "**Reject unsupported markers even when a v1 marker is present.**\n\nAt `.github/actions/cr-finding-gate/action.yml:1153`, a body containing both the v1 marker and `` selects `true`. The later mixed-layout guard accepts that body. With the fixture's resolved thread, Line 1305 then posts success instead of the required retry. Check unsupported markers independently before accepting v1. Preserve the ordinary v1-only resolved pass."
+    },
+    {
+      "id": "4817149440",
+      "kind": "inline",
+      "url": "https://github.com/alexandrosk0/Smatchet/pull/2635#discussion_r4817149440",
+      "path": ".github/actions/cr-finding-gate/action.yml",
+      "side": "head",
+      "line": 1268,
+      "text": "**Unresolved threads with an unreadable first author are dropped.**\n\n`.github/actions/cr-finding-gate/action.yml:1263-1268` accepts a thread whose first comment has no readable `author`. `is_cr` (line 1238) returns false for a null author, so line 1268 removes that thread from `$crt`. `PullRequestReviewComment.author` is nullable, and GitHub returns null for deleted accounts. An unresolved thread with a null first author can then leave the open-thread count, and the clean branch can post success.\n\nTreat an unresolved thread with a null first-comment author as unreadable data and retry. Apply the same rule as the other unreadable-thread checks on lines 1263-1266."
+    },
+    {
+      "id": "4817149442",
+      "kind": "inline",
+      "url": "https://github.com/alexandrosk0/Smatchet/pull/2635#discussion_r4817149442",
+      "path": "docs/plans/active/cr-gate-v1-findings-layout.md",
+      "side": "head",
+      "line": 171,
+      "text": "**Change the heading-present expectation to retry.** `tests/bats/cr_finding_gate.bats:2991-2994` requires retry when `## Actionable comments` remains without counted findings. This bullet promises clean success and contradicts Lines 71-76. Document clean success without the heading and retry with the heading."
+    },
+    {
+      "id": "4817149448",
+      "kind": "inline",
+      "url": "https://github.com/alexandrosk0/Smatchet/pull/2635#discussion_r4817149448",
+      "path": "docs/plans/active/cr-gate-v1-findings-layout.md",
+      "side": "head",
+      "line": 227,
+      "text": "**Use the mounted layer path for index regeneration.** From the repository root, `agents/scripts/core/test-plan-index.sh` does not exist; `.gitmodules:1-4` mounts the scripts under `agent-layer/`. Use `bash agent-layer/agents/scripts/core/test-plan-index.sh --fix` so the archive step can regenerate the index."
+    }
+  ]
+}

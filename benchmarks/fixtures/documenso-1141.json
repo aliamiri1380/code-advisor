@@ -1,0 +1,145 @@
+{
+  "id": "documenso-1141",
+  "repository": "documenso/documenso",
+  "change": 1141,
+  "review": 2068369351,
+  "split": "development",
+  "base": "d37edc43514b7d9f875acb969b42d7dbf2fb8ff5",
+  "head": "330cc0f7c5fa53e407a73eb85813487d85ed09dc",
+  "history_cutoff": "2024-05-21T11:31:08Z",
+  "patch_sha256": "7bf5ebea92dab872282ec54540899178f229f43bd9d67bf026469cd671ed2b5a",
+  "forge": "github",
+  "git_url": "https://github.com/documenso/documenso.git",
+  "review_url": "https://github.com/documenso/documenso/pull/1141#pullrequestreview-2068369351",
+  "files": 41,
+  "insertions": 3005,
+  "deletions": 581,
+  "findings": [
+    {
+      "id": "1608163027",
+      "kind": "inline",
+      "url": "https://github.com/documenso/documenso/pull/1141#discussion_r1608163027",
+      "path": "packages/ui/primitives/document-flow/field-item-advanced-settings.tsx",
+      "side": "head",
+      "line": 101,
+      "text": "Optimize data fetching logic.\n\nThe data fetching for templates and documents could be optimized by combining them into a single query if possible, or by using a more efficient querying strategy to reduce the number of requests."
+    },
+    {
+      "id": "1608163032",
+      "kind": "inline",
+      "url": "https://github.com/documenso/documenso/pull/1141#discussion_r1608163032",
+      "path": "packages/ui/primitives/document-flow/field-item-advanced-settings.tsx",
+      "side": "head",
+      "line": 211,
+      "text": "Improve error handling in the save function.\n\nThe error handling in `handleOnGoNextClick` could be improved by providing more specific error messages based on the type of error encountered. Additionally, consider abstracting the localStorage operations into a separate utility function to clean up the component logic."
+    },
+    {
+      "id": "1608163035",
+      "kind": "inline",
+      "url": "https://github.com/documenso/documenso/pull/1141#discussion_r1608163035",
+      "path": "packages/trpc/server/singleplayer-router/helper.ts",
+      "side": "head",
+      "line": 29,
+      "text": "Consider refining the handling of `customText` for `CHECKBOX` and `DROPDOWN` fields.\n\nFor `CHECKBOX`, it might be more appropriate to return a boolean value, and for `DROPDOWN`, the selected option's value should be returned instead of `signer.customText`."
+    },
+    {
+      "id": "1608163037",
+      "kind": "inline",
+      "url": "https://github.com/documenso/documenso/pull/1141#discussion_r1608163037",
+      "path": "packages/ui/primitives/document-flow/field-item-advanced-settings.tsx",
+      "side": "head",
+      "line": 114,
+      "text": "> [!TIP]\n> Codebase Verification\n\nThe search results indicate that `field.nativeId` is used in multiple places, but the specific check in `field-item-advanced-settings.tsx` only ensures that `field.nativeId` is not `undefined`. This does not guarantee that `field.nativeId` is a number.\n\nTo handle potential undefined values gracefully and ensure `field.nativeId` is a number, you should add a more robust validation. For example, you can use `Number.isFinite` to check if `field.nativeId` is a finite number.\n\n- **Location to update:**\n  - `packages/ui/primitives/document-flow/field-item-advanced-settings.tsx`\n\nConsider updating the check to:"
+    },
+    {
+      "id": "1608163042",
+      "kind": "inline",
+      "url": "https://github.com/documenso/documenso/pull/1141#discussion_r1608163042",
+      "path": "packages/ui/primitives/template-flow/add-template-fields.tsx",
+      "side": "head",
+      "line": 72,
+      "text": "Consider finding a more efficient solution than the current workaround for TailwindCSS JIT issues."
+    },
+    {
+      "id": "1608163046",
+      "kind": "inline",
+      "url": "https://github.com/documenso/documenso/pull/1141#discussion_r1608163046",
+      "path": "packages/lib/server-only/field/sign-field-with-token.ts",
+      "side": "head",
+      "line": 97,
+      "text": "The added validation for number fields checks both the numeric nature of the value and adherence to a character limit specified in `fieldMeta`. This is a robust approach to ensure data integrity. However, consider adding a comment explaining why both numeric validation and character limit checks are necessary, as it might not be immediately obvious."
+    },
+    {
+      "id": "1608163050",
+      "kind": "inline",
+      "url": "https://github.com/documenso/documenso/pull/1141#discussion_r1608163050",
+      "path": "apps/web/src/app/(signing)/sign/[token]/radio-field.tsx",
+      "side": "head",
+      "line": 62,
+      "text": "TODO: Complete implementation of radio field options.\n\nWould you like me to help complete the implementation of the radio field options or open a GitHub issue to track this task?"
+    },
+    {
+      "id": "1608163052",
+      "kind": "inline",
+      "url": "https://github.com/documenso/documenso/pull/1141#discussion_r1608163052",
+      "path": "apps/web/src/app/(signing)/sign/[token]/radio-field.tsx",
+      "side": "head",
+      "line": 224,
+      "text": "Optimize rendering by memoizing components that depend on specific props.\n\nConsider using `React.memo` for components that are re-rendered often but depend on specific props, such as `Dialog` and `RadioGroupItem`."
+    },
+    {
+      "id": "1608163053",
+      "kind": "inline",
+      "url": "https://github.com/documenso/documenso/pull/1141#discussion_r1608163053",
+      "path": "apps/web/src/app/(signing)/sign/[token]/radio-field.tsx",
+      "side": "head",
+      "line": 143,
+      "text": "Consider refactoring the `onRemove` function to handle potential errors more gracefully."
+    },
+    {
+      "id": "1608163056",
+      "kind": "inline",
+      "url": "https://github.com/documenso/documenso/pull/1141#discussion_r1608163056",
+      "path": "apps/web/src/app/(signing)/sign/[token]/radio-field.tsx",
+      "side": "head",
+      "line": 222,
+      "text": "Enhance user experience by providing feedback or disabling the 'Save' button when no option is selected."
+    },
+    {
+      "id": "1608163062",
+      "kind": "inline",
+      "url": "https://github.com/documenso/documenso/pull/1141#discussion_r1608163062",
+      "path": "packages/ui/primitives/document-flow/single-player-mode-fields.tsx",
+      "side": "head",
+      "line": 127,
+      "text": "Refactor class name concatenation to improve readability and maintainability."
+    },
+    {
+      "id": "1608163067",
+      "kind": "inline",
+      "url": "https://github.com/documenso/documenso/pull/1141#discussion_r1608163067",
+      "path": "apps/marketing/src/app/(marketing)/singleplayer/client.tsx",
+      "side": "head",
+      "line": 137,
+      "text": "Add error handling for the `createSinglePlayerDocument` function to improve robustness."
+    },
+    {
+      "id": "1608163072",
+      "kind": "inline",
+      "url": "https://github.com/documenso/documenso/pull/1141#discussion_r1608163072",
+      "path": "packages/ui/primitives/document-flow/field-item.tsx",
+      "side": "head",
+      "line": 323,
+      "text": "Enhance user experience by providing feedback or disabling buttons when actions are not applicable.\n\nConsider disabling the settings button when no advanced settings are available, providing clear feedback to the user about the available actions."
+    },
+    {
+      "id": "1608163074",
+      "kind": "inline",
+      "url": "https://github.com/documenso/documenso/pull/1141#discussion_r1608163074",
+      "path": "packages/ui/primitives/document-flow/field-item.tsx",
+      "side": "head",
+      "line": 230,
+      "text": "Refactor conditional class application to improve readability and maintainability."
+    }
+  ]
+}

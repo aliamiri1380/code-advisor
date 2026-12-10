@@ -1,0 +1,46 @@
+{
+    "base": "99bf78e82ad375c588268b9fda4a42cc5e86fb51",
+    "head": "b2b11704c32cab05ee7920ac106edb516af82712",
+    "stages": {
+        "ai": "partial",
+        "security": "partial"
+    },
+    "summary": "CodeRabbit review layout change affects CR finding gate",
+    "findings": [],
+    "errors": [],
+    "context": {
+        "files": 2860,
+        "changed": 4,
+        "references": [
+            "scripts/dev/coderabbit-current-head.sh",
+            "scripts/dev/trigger-coderabbit-review.sh",
+            ".github/workflows/cr-finding-gate.yml"
+        ],
+        "omitted": 1,
+        "scanners": [
+            "credentials",
+            "transport"
+        ],
+        "indexed": 2808,
+        "index_omitted": 52,
+        "cache_hits": 0,
+        "budget": 12000,
+        "input_bytes": 9780,
+        "tokens_upper_bound": 10380,
+        "history_count": 2,
+        "retrieval_ms": 2205,
+        "changed_sent": 2,
+        "truncated": 2
+    },
+    "versions": {
+        "engine": "3",
+        "index": "3"
+    },
+    "model": "qwen2.5-coder-3b-instruct-q4_k_m",
+    "usage": {
+        "input_tokens": 2826,
+        "output_tokens": 706,
+        "latency_ms": 18285
+    },
+    "elapsed_ms": 20495
+}

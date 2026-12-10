@@ -1,0 +1,232 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\GitLab\GitLabMirror;
+use App\Models\Issue;
+use App\Models\GitLabNote;
+use App\Models\Organization;
+use App\Models\Repository;
+use App\Models\Team;
+use App\Reviews\ProviderRegistry;
+use App\Reviews\ReviewPolicy;
+use App\Reviews\RunReview;
+use App\Workspace\Access;
+use CodeAdvisor\Review\GitRepository;
+use CodeAdvisor\Review\ReviewText;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
+use RuntimeException;
+
+final class WorkspaceController
+{
+    public function index(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        $providers = app(ProviderRegistry::class);
+
+        return response()->json(Access::organizations($user)->orderBy('name')->get()->map(function (Organization $org) use ($user, $providers): Organization {
+            $org->setAttribute('role', Access::role($user->id, $org));
+            $org->setAttribute('policy', ReviewPolicy::forScopes($org));
+            $org->setAttribute('ai_profiles', $providers->available($org));
+            $org->setRelation('teams', Access::teams($user, $org)->orderBy('name')->get()->each(function (Team $team) use ($user, $org): void {
+                $team->setAttribute('role', Access::role($user->id, $org, $team->id));
+                $team->setAttribute('policy', ReviewPolicy::forScopes($org, $team));
+            }));
+            $org->setRelation('repositories', Access::repositories($user, $org)->with('gitlab')->orderBy('name')->get()
+                ->each(fn (Repository $repo) => $repo->setAttribute('role', Access::role($user->id, $org, $repo->team_id, $repo->id))));
+
+            return $org;
+        }));
+    }
+
+    public function createOrganization(Request $request): JsonResponse
+    {
+        $data = $request->validate(['name' => 'required|string|max:100']);
+
+        return response()->json($request->user()->organizations()->create($data), 201);
+    }
+
+    public function createTeam(Request $request, int $organization): JsonResponse
+    {
+        $scope = Access::organization($request->user(), $organization, 'admin');
+        $data = $request->validate(['name' => 'required|string|max:100']);
+
+        return response()->json($scope->teams()->create($data), 201);
+    }
+
+    public function createRepository(Request $request, int $organization): JsonResponse
+    {
+        $scope = Access::organization($request->user(), $organization, 'admin');
+        $data = $request->validate([
+            'name' => 'required|string|max:100',
+            'target' => 'required|string|max:200|not_regex:/[\x00-\x20\x7f]/',
+            'team_id' => ['nullable', 'integer', Rule::exists('teams', 'id')->where('organization_id', $scope->id)],
+        ]);
+
+        return response()->json($scope->repositories()->create($data), 201);
+    }
+
+    public function updateOrganization(Request $request, int $organization): JsonResponse
+    {
+        $scope = Access::organization($request->user(), $organization, 'admin');
+        $scope->update(['settings' => ReviewPolicy::update($scope->settings ?? [], $request->all())]);
+
+        return response()->json($scope->settings);
+    }
+
+    public function updateTeam(Request $request, int $organization, int $team): JsonResponse
+    {
+        $scope = Access::team($request->user(), $organization, $team, 'admin');
+        $scope->update(['settings' => ReviewPolicy::update($scope->settings ?? [], $request->all())]);
+
+        return response()->json($scope->settings);
+    }
+
+    public function updateRepository(Request $request, int $organization, int $repository): JsonResponse
+    {
+        $scope = Access::repository($request->user(), $organization, $repository, 'admin');
+        $scope->update(['settings' => ReviewPolicy::update($scope->settings ?? [], $request->all())]);
+
+        return response()->json(ReviewPolicy::effective($scope));
+    }
+
+    public function showRepository(Request $request, int $organization, int $repository): JsonResponse
+    {
+        $scope = Access::repository($request->user(), $organization, $repository);
+        $visible = $scope->issues()->whereHas('latestVisibleObservation');
+        $totals = (clone $visible)->selectRaw('dashboard_status, count(*) as total')->groupBy('dashboard_status')->pluck('total', 'dashboard_status');
+        $issues = $visible->with('latestVisibleObservation.run')->latest('updated_at')->limit(50)->get()
+            ->map(fn (Issue $issue): array => $this->issuePayload($issue));
+        $runs = $scope->runs()->where('dashboard_visible', true)->latest('id')->limit(30)->get();
+        $policy = ReviewPolicy::effective($scope);
+        $providers = app(ProviderRegistry::class);
+
+        return response()->json([
+            'repository' => $scope,
+            'role' => Access::role($request->user()->id, $scope->organization, $scope->team_id, $scope->id),
+            'policy' => $policy,
+            'gitlab' => $scope->gitlab,
+            'merge_requests' => $scope->gitlab?->mergeRequests()->latest('updated_at')->limit(100)->get() ?? [],
+            'ai_available' => $providers->isAvailable($scope->organization, $policy['values']),
+            'ai_profiles' => $providers->available($scope->organization),
+            'metrics' => [
+                'total' => $totals->sum(),
+                'unresolved' => $totals->only(Issue::UNRESOLVED)->sum(),
+                'resolved' => (int) ($totals['resolved'] ?? 0),
+                'dismissed' => (int) ($totals['dismissed'] ?? 0),
+            ],
+            'runs' => $runs,
+            'issues' => $issues,
+        ]);
+    }
+
+    public function startRun(Request $request, int $organization, int $repository): JsonResponse
+    {
+        $scope = Access::repository($request->user(), $organization, $repository, 'reviewer');
+        $input = $request->validate([
+            'head' => 'nullable|string|max:200|not_regex:/[\x00-\x20\x7f]/',
+            'ai' => 'required|boolean',
+            'security' => 'required|boolean',
+        ]);
+        if (! $input['ai'] && ! $input['security']) {
+            throw ValidationException::withMessages(['ai' => 'Select at least one review stage.']);
+        }
+        abort_unless($scope->source_ready, 409, 'Connect GitLab or attach a Git source before requesting a review.');
+        try {
+            $git = $scope->source_path ? new GitRepository($scope->source_path) : (new GitLabMirror())->open($scope->gitlab);
+            $head = $git->commit($input['head'] ?? 'HEAD');
+            $base = $git->mergeBase($scope->target, $head);
+        } catch (RuntimeException $exception) {
+            throw ValidationException::withMessages(['head' => $exception->getMessage()]);
+        }
+        $policy = ReviewPolicy::effective($scope)['values'];
+        $run = DB::transaction(function () use ($scope, $request, $input, $base, $head, $policy) {
+            $run = $scope->runs()->create([
+                'requested_by' => $request->user()->id,
+                'status' => 'queued', 'base_sha' => $base, 'head_sha' => $head,
+                'source_path' => $scope->source_path ?? '', 'policy' => $policy,
+                'input' => [
+                    'ai' => (bool) $input['ai'], 'security' => (bool) $input['security'],
+                    'context_budget' => ReviewPolicy::contextBudget($policy['review_depth']),
+                ],
+                'dashboard_visible' => $policy['dashboard'],
+                'cli_visible' => $policy['cli'],
+            ]);
+            Bus::dispatch(new RunReview($run->id));
+
+            return $run;
+        });
+
+        return response()->json(['id' => $policy['dashboard'] ? $run->id : null, 'status' => $run->status], 202);
+    }
+
+    public function updateIssue(Request $request, int $organization, int $repository, int $issue): JsonResponse
+    {
+        $scope = Access::repository($request->user(), $organization, $repository, 'reviewer');
+        $actions = ['acknowledge', 'open', 'resolved', 'dismissed', 'accepted_risk', 'under_investigation'];
+        $data = $request->validate([
+            'action' => ['required', Rule::in($actions)],
+            'reason' => 'required_if:action,resolved,dismissed,accepted_risk|nullable|string|max:500',
+        ]);
+        $updated = DB::transaction(function () use ($scope, $issue, $data, $request): Issue {
+            Repository::query()->lockForUpdate()->findOrFail($scope->id);
+            $record = $scope->issues()->whereHas('latestVisibleObservation')->lockForUpdate()->findOrFail($issue);
+            $isAcknowledgement = $data['action'] === 'acknowledge';
+            if (($isAcknowledgement && $record->acknowledged) || (! $isAcknowledgement && $record->status === $data['action'] && $record->dashboard_status === $data['action'])) {
+                return $record;
+            }
+            $record->update($isAcknowledgement ? ['acknowledged' => true] : [
+                'status' => $data['action'], 'dashboard_status' => $data['action'],
+                'resolved_sha' => null,
+            ]);
+            DB::table('issue_events')->insert([
+                'issue_id' => $record->id, 'user_id' => $request->user()->id,
+                'action' => $data['action'], 'reason' => ReviewText::clean($data['reason'] ?? '', 500) ?: null,
+                'created_at' => now(),
+            ]);
+
+            return $record;
+        }, 3);
+
+        return response()->json($this->issuePayload($updated));
+    }
+
+    public function showIssue(Request $request, int $organization, int $repository, int $issue): JsonResponse
+    {
+        $repo = Access::repository($request->user(), $organization, $repository);
+        $record = $repo->issues()->whereHas('latestVisibleObservation')->findOrFail($issue);
+        $observations = $record->observations()->whereHas('run', fn ($run) => $run->where('dashboard_visible', true))
+            ->with('run.mergeRequest')->latest('id')->limit(100)->get()->map(fn ($observation) => [
+                'run_id' => $observation->review_run_id, 'commit' => $observation->run->head_sha,
+                'merge_request' => $observation->run->mergeRequest?->iid, 'verified' => $observation->run->verified,
+                'finding' => $observation->finding, 'classification' => $observation->classification, 'at' => $observation->created_at,
+            ]);
+        $events = DB::table('issue_events')->where('issue_id', $issue)->where(function ($query): void {
+            $query->whereNull('review_run_id')->orWhereIn('review_run_id', DB::table('review_runs')->where('dashboard_visible', true)->select('id'));
+        })->orderByDesc('id')->limit(100)->get(['action', 'reason', 'review_run_id', 'commit_sha', 'created_at']);
+        $notes = $repo->gitlab ? GitLabNote::query()->whereIn('gitlab_merge_request_id', $repo->gitlab->mergeRequests()->select('id'))
+            ->join('gitlab_merge_requests', 'gitlab_merge_requests.id', '=', 'gitlab_notes.gitlab_merge_request_id')
+            ->where('issue_id', $issue)->where('codeadvisor', false)->latest('gitlab_notes.id')->limit(100)
+            ->get(['gitlab_notes.*', 'gitlab_merge_requests.iid as merge_request']) : [];
+
+        return response()->json($this->issuePayload($record) + compact('observations', 'events', 'notes'));
+    }
+
+    private function issuePayload(Issue $issue): array
+    {
+        $observation = $issue->latestVisibleObservation;
+
+        return [
+            'id' => $issue->id, 'status' => $issue->dashboard_status, 'acknowledged' => $issue->acknowledged,
+            'finding' => $observation->finding,
+            'last_seen_commit' => $observation->run->head_sha,
+            'last_seen_at' => $observation->created_at,
+        ];
+    }
+
+}

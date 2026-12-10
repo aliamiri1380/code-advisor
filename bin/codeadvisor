@@ -1,0 +1,211 @@
+#!/usr/bin/env php
+<?php
+
+use CodeAdvisor\Review\GitRepository;
+use CodeAdvisor\Review\LocalCredentials;
+use CodeAdvisor\Review\LocalReviewStore;
+use CodeAdvisor\Review\ManagedClient;
+use CodeAdvisor\Review\OpenAiReviewer;
+use CodeAdvisor\Review\ReviewEngine;
+use CodeAdvisor\Review\WorktreeSnapshot;
+use Symfony\Component\Console\Application;
+use Symfony\Component\Console\Command\Command;
+use Symfony\Component\Console\Helper\QuestionHelper;
+use Symfony\Component\Console\Input\InputArgument;
+use Symfony\Component\Console\Input\InputInterface;
+use Symfony\Component\Console\Input\InputOption;
+use Symfony\Component\Console\Output\ConsoleOutputInterface;
+use Symfony\Component\Console\Output\OutputInterface;
+use Symfony\Component\Console\Question\Question;
+
+$autoload = $_composer_autoload_path ?? __DIR__.'/../vendor/autoload.php';
+if (! is_file($autoload)) {
+    fwrite(STDERR, "Install CodeAdvisor dependencies with composer install first.\n");
+    exit(1);
+}
+require $autoload;
+
+function printReview(array $result, OutputInterface $output, bool $json): int
+{
+    if ($json) {
+        $output->writeln(json_encode($result, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES), OutputInterface::OUTPUT_RAW);
+    } else {
+        $output->writeln('CodeAdvisor  '.substr($result['base'], 0, 8).'…'.substr($result['head'], 0, 8));
+        if (isset($result['run_id'])) {
+            $output->writeln('Run '.$result['run_id'].(isset($result['hosted_run_id']) ? ' · dashboard '.$result['hosted_run_id'] : ''));
+        }
+        $output->writeln('AI: '.$result['stages']['ai'].' | Security: '.$result['stages']['security']);
+        if (isset($result['context']['changed_reviewed'])) {
+            $context = $result['context'];
+            $output->writeln(sprintf('Full diff read for %d/%d changed files; %d/%d diff batches read.',
+                $context['changed_reviewed'], $context['changed'], $context['reviewed_batches'], $context['change_batches']));
+            if (isset($context['concluded_batches'])) {
+                $output->writeln(sprintf('%d/%d batches returned a final review.', $context['concluded_batches'], $context['change_batches']));
+            }
+        }
+        if ($result['summary'] !== '') {
+            $output->writeln($result['summary'], OutputInterface::OUTPUT_RAW);
+        }
+        foreach ($result['errors'] as $error) {
+            $output->writeln($error, OutputInterface::OUTPUT_RAW);
+        }
+        foreach ($result['findings'] as $finding) {
+            $output->writeln(sprintf(
+                '%s  %s:%d  %s: %s', strtoupper($finding['severity']), $finding['path'],
+                $finding['line'], $finding['title'], $finding['description'],
+            ), OutputInterface::OUTPUT_RAW);
+        }
+        $output->writeln(count($result['findings']).' finding(s).');
+    }
+
+    return $result['errors'] === [] ? Command::SUCCESS : Command::FAILURE;
+}
+
+function localProvider(): ?OpenAiReviewer
+{
+    $key = getenv('CODEADVISOR_AI_KEY') ?: LocalCredentials::read('CodeAdvisor model', 'default');
+
+    return $key ? new OpenAiReviewer(
+        getenv('CODEADVISOR_AI_BASE_URL') ?: 'https://api.openai.com/v1',
+        getenv('CODEADVISOR_AI_MODEL') ?: 'gpt-4.1-mini',
+        $key,
+    ) : null;
+}
+
+$review = (new Command('review'))
+    ->setDescription('Review a Git commit or the current working tree against a target branch.')
+    ->addOption('target', null, InputOption::VALUE_REQUIRED, 'Target ref (defaults to the managed target, codeadvisor.target, or main)')
+    ->addOption('commit', null, InputOption::VALUE_REQUIRED, 'Head commit or ref (defaults to HEAD)')
+    ->addOption('path', null, InputOption::VALUE_REQUIRED, 'Path to a local Git repository', getcwd())
+    ->addOption('worktree', null, InputOption::VALUE_NONE, 'Include tracked and non-ignored uncommitted files')
+    ->addOption('security', null, InputOption::VALUE_NONE, 'Also run the security scanners')
+    ->addOption('security-only', null, InputOption::VALUE_NONE, 'Run only the security scanners')
+    ->addOption('sync', null, InputOption::VALUE_NONE, 'Upload this result to the bound repository dashboard')
+    ->addOption('json', null, InputOption::VALUE_NONE, 'Print a machine-readable review result')
+    ->setCode(function (InputInterface $input, OutputInterface $output): int {
+        $git = new GitRepository($input->getOption('path'));
+        $managed = ManagedClient::bound($git);
+        $remote = $managed?->policy() ?? [];
+        $policy = $remote['policy'] ?? [];
+        $binding = $managed?->binding ?? '';
+        if ($input->getOption('sync') && (! $managed || ! $policy['dashboard'])) {
+            throw new RuntimeException('Sync requires a managed repository with dashboard delivery enabled.');
+        }
+        $state = new LocalReviewStore($git);
+        $commit = $input->getOption('commit');
+        if ($input->getOption('worktree') && $commit !== null) {
+            throw new RuntimeException('Select either --worktree or --commit.');
+        }
+        $snapshot = $input->getOption('worktree') ? new WorktreeSnapshot($git) : null;
+        $target = $git->commit($input->getOption('target') ?? $remote['target'] ?? $git->configuredTarget());
+        $useAi = ! $input->getOption('security-only');
+        $provider = $useAi ? ($managed ? (($remote['ai_available'] ?? false) ? $managed : null) : localProvider()) : null;
+        $result = (new ReviewEngine($provider, $state->index))->review(
+            $snapshot?->git ?? $git, $target, $snapshot?->commit ?? $commit ?? 'HEAD',
+            ai: $useAi, security: $input->getOption('security') || $input->getOption('security-only'),
+            contextBudget: $remote['context_budget'] ?? 12000,
+            history: ($policy['include_history'] ?? true) ? $state->history($binding) : [],
+            rules: $policy['review_rules'] ?? '', scanners: $policy['scanners'] ?? ['credentials', 'transport'],
+        );
+        if ($managed) {
+            $result['versions']['policy'] = hash('sha256', json_encode($policy, JSON_THROW_ON_ERROR));
+            $current = $managed->policy()['policy'];
+        }
+        $visible = ($policy['cli'] ?? true) && ($current['cli'] ?? true);
+        $result = $state->save($binding, $snapshot ? 'worktree' : 'commit', $visible, $result);
+        if ($input->getOption('sync')) {
+            $id = $result['run_id'];
+            try {
+                $result['hosted_run_id'] = $managed->upload($state->run($id, $binding));
+                $state->markUploaded($id, $result['hosted_run_id']);
+            } catch (RuntimeException $error) {
+                $stderr = $output instanceof ConsoleOutputInterface ? $output->getErrorOutput() : $output;
+                $stderr->writeln('Run '.$id.' was saved locally; retry with codeadvisor sync '.$id.'.');
+                throw $error;
+            }
+        }
+        if (! $visible) {
+            $output->writeln('Terminal delivery is disabled for this repository.');
+
+            return $result['errors'] === [] ? Command::SUCCESS : Command::FAILURE;
+        }
+
+        return printReview($result, $output, $input->getOption('json'));
+    });
+
+$bind = (new Command('bind'))
+    ->setDescription('Bind this clone to a managed CodeAdvisor repository.')
+    ->addArgument('server', InputArgument::REQUIRED, 'CodeAdvisor server URL')
+    ->addArgument('repository', InputArgument::REQUIRED, 'CodeAdvisor repository ID')
+    ->addOption('path', null, InputOption::VALUE_REQUIRED, 'Path to a local Git repository', getcwd())
+    ->setCode(function (InputInterface $input, OutputInterface $output): int {
+        $git = new GitRepository($input->getOption('path'));
+        $token = getenv('CODEADVISOR_TOKEN') ?: null;
+        $interactiveToken = null;
+        if (! $token && $input->isInteractive()) {
+            $question = (new Question('CodeAdvisor repository token: '))->setHidden(true)->setHiddenFallback(false);
+            $interactiveToken = trim((string) (new QuestionHelper())->ask($input, $output, $question));
+        }
+        $managed = new ManagedClient($input->getArgument('server'), (int) $input->getArgument('repository'), $token ?? $interactiveToken);
+        $repo = $managed->policy();
+        if ($interactiveToken) {
+            LocalCredentials::store(ManagedClient::KEYCHAIN_SERVICE, hash('sha256', $managed->binding), $interactiveToken);
+        }
+        $git->setLocalSetting('codeadvisor.managed', $managed->binding);
+        $output->writeln('Bound to '.$repo['name'].' (#'.$repo['id'].').', OutputInterface::OUTPUT_RAW);
+
+        return Command::SUCCESS;
+    });
+
+$results = (new Command('results'))
+    ->setDescription('Read a local review or an authorized hosted result.')
+    ->addArgument('run', InputArgument::REQUIRED, 'Run ID')
+    ->addOption('path', null, InputOption::VALUE_REQUIRED, 'Path to a local Git repository', getcwd())
+    ->addOption('json', null, InputOption::VALUE_NONE, 'Print a machine-readable review result')
+    ->setCode(function (InputInterface $input, OutputInterface $output): int {
+        $git = new GitRepository($input->getOption('path'));
+        $managed = ManagedClient::bound($git);
+        $policy = $managed?->policy()['policy'] ?? [];
+        $id = $input->getArgument('run');
+        $local = (new LocalReviewStore($git))->run($id, $managed?->binding ?? '');
+        if (! ($policy['cli'] ?? true) || ($local && ! $local['visible'])) {
+            throw new RuntimeException('Terminal delivery is disabled for this result.');
+        }
+        $run = $local ?? $managed?->result($id);
+        if (! $run) {
+            throw new RuntimeException('No review was found with that ID.');
+        }
+        if (! $run['result']) {
+            $output->writeln('Review: '.$run['status'], OutputInterface::OUTPUT_RAW);
+
+            return $run['status'] === 'failed' ? Command::FAILURE : Command::SUCCESS;
+        }
+
+        return printReview($run['result'] + ['run_id' => $id, 'snapshot' => $run['snapshot']], $output, $input->getOption('json'));
+    });
+
+$sync = (new Command('sync'))
+    ->setDescription('Upload a previously saved managed CLI run.')
+    ->addArgument('run', InputArgument::REQUIRED, 'Local run ID')
+    ->addOption('path', null, InputOption::VALUE_REQUIRED, 'Path to a local Git repository', getcwd())
+    ->setCode(function (InputInterface $input, OutputInterface $output): int {
+        $git = new GitRepository($input->getOption('path'));
+        $managed = ManagedClient::bound($git);
+        if (! $managed || ! $managed->policy()['policy']['dashboard']) {
+            throw new RuntimeException('Sync requires a managed repository with dashboard delivery enabled.');
+        }
+        $state = new LocalReviewStore($git);
+        $run = $state->run($input->getArgument('run'), $managed->binding);
+        if (! $run) {
+            throw new RuntimeException('No local review was found for this binding.');
+        }
+        $id = $managed->upload($run);
+        $state->markUploaded($run['id'], $id);
+        $output->writeln('Dashboard run '.$id, OutputInterface::OUTPUT_RAW);
+
+        return Command::SUCCESS;
+    });
+
+$application = new Application('CodeAdvisor');
+$application->addCommands([$review, $bind, $results, $sync]);
+exit($application->run());

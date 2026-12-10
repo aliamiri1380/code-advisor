@@ -1,0 +1,72 @@
+x-laravel: &laravel
+  image: codeadvisor:local
+  pull_policy: never
+  env_file: .env
+  environment:
+    DB_CONNECTION: pgsql
+    DB_HOST: db
+    DB_PORT: "5432"
+    DB_DATABASE: codeadvisor
+    DB_USERNAME: ${DB_USERNAME:-codeadvisor}
+    DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+    DB_URL: ""
+  volumes:
+    - app-storage:/app/storage
+  networks:
+    - app-net
+  restart: unless-stopped
+
+services:
+  app:
+    <<: *laravel
+    build: .
+    command: [sh, -ec, "php artisan migrate --force && exec php artisan serve --host=0.0.0.0 --port=8000 --no-reload"]
+    ports:
+      - "127.0.0.1:${APP_PORT:-8000}:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, php, -r, "exit(@file_get_contents('http://127.0.0.1:8000/up') === false ? 1 : 0);"]
+      interval: 4s
+      timeout: 3s
+      retries: 15
+
+  worker:
+    <<: *laravel
+    command: [php, artisan, "queue:work", "--sleep=3", "--timeout=225"]
+    depends_on:
+      app:
+        condition: service_healthy
+    stop_grace_period: 240s
+
+  scheduler:
+    <<: *laravel
+    command: [php, artisan, "schedule:work"]
+    depends_on:
+      app:
+        condition: service_healthy
+
+  db:
+    image: postgres:18
+    environment:
+      - POSTGRES_DB=codeadvisor
+      - POSTGRES_USER=${DB_USERNAME:-codeadvisor}
+      - POSTGRES_PASSWORD=${DB_PASSWORD:?Set DB_PASSWORD in .env}
+    volumes:
+      - db-data:/var/lib/postgresql
+    networks:
+      - app-net
+    restart: unless-stopped
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 4s
+      timeout: 3s
+      retries: 15
+
+networks:
+  app-net:
+
+volumes:
+  app-storage:
+  db-data:

@@ -1,0 +1,689 @@
+{
+  "reviewer": "Automated reviewer — Civitas; Automated reviewer — Documenso; Automated reviewer — Smatchet; Automated reviewer — Wayfare",
+  "reviewed_cases": [
+    "civitas-core-903",
+    "documenso-1141",
+    "documenso-674",
+    "smatchet-2635",
+    "wayfare-998"
+  ],
+  "issues": [
+    {
+      "case": "civitas-core-903",
+      "id": "issue-001",
+      "severity": "high",
+      "evidence": "A newly rejected layer attribute can cause re-release to drop data preserved by unrelease. Head portal-backend/src/main/java/de/civitascore/portal/model/input/LayerInputDTO.java:28-37 and portal-backend/src/main/java/de/civitascore/portal/service/LayerService.java:80-118,128-167 allow a layer to be saved without checking selected columns against the table. The base config-adapter/config-adapter-geoserver/src/main/java/de/civitascore/configadapter/geoserver/GeoServerSagaHandler.java:811-827 omitted the selection; head config-adapter/config-adapter-geoserver/src/test/java/de/civitascore/configadapter/geoserver/GeoServerSagaHandlerIT.java:264-275 expects the selection to fail provisioning for a missing column. Unchanged portal-backend/src/main/java/de/civitascore/portal/service/DataSetService.java:509-535,584-587 reuses the CREATE saga for a READY dataset whose sink unrelease preserves. Unchanged config-adapter/config-adapter-postgis/src/main/java/de/civitascore/configadapter/postgis/PostgisSagaHandler.java:223-248 treats duplicate sink creation as success (config-adapter/config-adapter-postgis/src/main/java/de/civitascore/configadapter/postgis/SqlDdlSupport.java:154-165). Unchanged config-adapter/config-adapter-flowable/src/main/resources/processes/dataset-create.bpmn:137-156,234-244 routes layer failure through DELETE_WORKSPACE and DEPROVISION_SINK, which drops the existing table (PostgisSagaHandler.java:251-280). A stale selection that was inert before the patch can therefore erase existing rows.",
+      "unchanged_evidence": true
+    },
+    {
+      "case": "civitas-core-903",
+      "id": "issue-002",
+      "severity": "medium",
+      "evidence": "A malformed ECQL filter can be published successfully with a native bounding box. Head portal-frontend/src/types/layers.ts:89-106 requires a valid native box but only trims cqlFilter, and portal-backend/src/main/java/de/civitascore/portal/messaging/saga/DataSetSagaPublisher.java:240-254 now forwards it. In config-adapter/config-adapter-geoserver/src/main/java/de/civitascore/configadapter/geoserver/GeoServerSagaHandler.java:775-781,891-904,917-945, supplying the native box sends the filter while requesting only the lat/lon recalculation. The added config-adapter/config-adapter-geoserver/src/test/java/de/civitascore/configadapter/geoserver/GeoServerSagaHandlerIT.java:237-262 asserts failure without a box but STEP_COMPLETED and a stored invalid filter with one. As config-adapter/config-adapter-geoserver/README.md:85-90 documents, the resulting layer answers requests with exceptions even though provisioning succeeded.",
+      "unchanged_evidence": true
+    },
+    {
+      "case": "civitas-core-903",
+      "id": "issue-003",
+      "severity": "medium",
+      "evidence": "Failed updates leave changed feature-type fields in GeoServer. Head config-adapter/config-adapter-geoserver/src/main/java/de/civitascore/configadapter/geoserver/GeoServerSagaHandler.java:561-570,760-782,936-945 overwrites title, abstract, CQL filter and attributes. UPDATE_WORKSPACE still snapshots only the name/link listing (259-289,1209-1253; config-adapter/config-adapter-geoserver/README.md:85-90,103-104), and RESTORE_WORKSPACE PUTs those entries back (355-370). A subsequent pipeline failure reaches that restore via unchanged config-adapter/config-adapter-flowable/src/main/resources/processes/dataset-update.bpmn:92-100,198-203. If a later layer fails within the workspace step instead, unchanged config-adapter/config-adapter-flowable/src/main/java/de/civitascore/configadapter/flowable/common/delegate/SagaStepDelegate.java:85-107 saves no compensation data, and the restore skips at GeoServerSagaHandler.java:325-335. In either case an already-written filter or attribute selection can remain active after the update fails, including a broader published selection if the failed update relaxed it.",
+      "unchanged_evidence": true
+    },
+    {
+      "case": "civitas-core-903",
+      "id": "issue-004",
+      "severity": "low",
+      "evidence": "Failed updates also leave the newly written WMS service settings in place. Base config-adapter/config-adapter-geoserver/src/main/java/de/civitascore/configadapter/geoserver/GeoServerSagaHandler.java:377-392 wrote WMS settings only on first creation. Head lines 259-289,398-440 enable WMS and replace its title and abstract on an existing workspace before publishing layers, but the compensation payload contains only workspaceName and previousFeatureTypes. RESTORE_WORKSPACE at head lines 321-378 never reads or writes WMS settings. When a layer or pipeline step fails (unchanged config-adapter/config-adapter-flowable/src/main/resources/processes/dataset-update.bpmn:198-203), clients can still see service metadata from the failed update. Capturing full feature-type definitions alone would still leave this state unrestored.",
+      "unchanged_evidence": true
+    },
+    {
+      "case": "civitas-core-903",
+      "id": "issue-005",
+      "severity": "medium",
+      "evidence": "The portal backend now resolves config-adapter artifacts from MR 903 even in branch and release builds. Head portal-backend/pom.xml:57,275-287 sets and uses 1.0.2-MR-903-SNAPSHOT. Unchanged .gitlab/ci/config-adapter.yml:44-59,384-391 publishes develop as 1.0.2-SNAPSHOT, main/tags as 1.0.2, and each MR under its own coordinate. Unchanged .gitlab/ci/backend.yml:3-14,450-484 builds those branches and tags without overriding config-adapter.version. MR 903's pipeline can use the matching snapshot; other pipelines using this POM resolve that MR's artifact instead of the branch artifact and cannot build if the MR snapshot is unavailable.",
+      "unchanged_evidence": true
+    },
+    {
+      "case": "civitas-core-903",
+      "id": "issue-006",
+      "severity": "medium",
+      "evidence": "Best-effort WMS settings can fail workspace provisioning. Head config-adapter/config-adapter-geoserver/src/main/java/de/civitascore/configadapter/geoserver/GeoServerSagaHandler.java:201-203,243-249,259-275,398-450,1301-1321 parses optional OWS metadata after the workspace POST and outside the HTTP status handling. The unchanged guards at lines 791-803,822-827 throw for wrong types. The base handler ignored an invalid optional name or description in an otherwise routable trigger (base lines 1272-1280), and unchanged config-adapter/config-adapter-apisix/src/main/java/de/civitascore/configadapter/apisix/RoutePayload.java:106-129,161-177 still ignores those properties. Even with valid metadata, the WMS PUT can now fail an existing-workspace operation on a transport exception: the base skipped the write on an existing workspace (base lines 377-392); head still only handles HTTP status failures inside the WMS helper. Unchanged config-adapter/config-adapter-api/src/main/java/de/civitascore/configadapter/util/OkHttpJson.java:49-54 throws on I/O failures, and config-adapter/config-adapter-api/src/main/java/de/civitascore/configadapter/adapter/AbstractSagaCommandHandler.java:110-132 returns STEP_FAILED. This defeats the non-fatal WMS settings behavior described in config-adapter/config-adapter-geoserver/README.md:76-80.",
+      "unchanged_evidence": true
+    },
+    {
+      "case": "documenso-1141",
+      "id": "1141-advanced-settings-hydration",
+      "severity": "low",
+      "evidence": "The forms stage settings in form state, but the reopened panel receives a projection without metadata (packages/ui/primitives/document-flow/add-fields.tsx:L217-L225,L550-L563; packages/ui/primitives/template-flow/add-template-fields.tsx:L209-L217,L532-L545). The panel initializes from localStorage and replaces that state with the last persisted row when it has all keys (packages/ui/primitives/document-flow/field-item-advanced-settings.tsx:L103-L154,L185-L201). Reopening a saved field before submitting the outer form can show old settings and re-saving can undo staged edits. The document lookup additionally omits teamId (same file:L94-L112); the normal team editor passes it and the lookup defaults to creator scope without it (apps/web/src/app/(dashboard)/documents/[id]/edit/document-edit-page-view.tsx:L37-L43; packages/lib/server-only/document/get-document-by-id.ts:L63-L89), so non-owning team editors cannot load saved metadata this way.",
+      "unchanged_evidence": true
+    },
+    {
+      "case": "documenso-1141",
+      "id": "1141-checkbox-empty-insertion",
+      "severity": "medium",
+      "evidence": "Checkbox starts with an empty value; its click handler schedules a state change and submits from the callback that still has the old value (apps/web/src/app/(signing)/sign/[token]/checkbox-field.tsx:L33-L35,L70-L78,L121-L128). The shared covering button can also invoke onSign without running that state change (same file:L98-L100,L130-L154; apps/web/src/app/(signing)/sign/[token]/signing-field-container.tsx:L54-L68,L105-L113). Without a nonempty label, the server can mark the field inserted with empty text (packages/lib/server-only/field/sign-field-with-token.ts:L133-L159). The signer sees the inserted checkbox icon (checkbox-field.tsx:L161-L164), but the sealed PDF renderer draws only the stored text for this field (packages/lib/server-only/pdf/insert-field-in-pdf.ts:L44-L53,L76-L100).",
+      "unchanged_evidence": true
+    },
+    {
+      "case": "documenso-1141",
+      "id": "1141-disabled-field-pointer-events",
+      "severity": "low",
+      "evidence": "Disabled and passive field overlays previously ignored pointer input continuously. They now apply pointer-events-none only while :active, while the Rnd drag and resize callbacks remain unconditional (base packages/ui/primitives/document-flow/field-item.tsx:L93-L118; head packages/ui/primitives/document-flow/field-item.tsx:L225-L251). The document and template editors still pass those callbacks for fields assigned to a different recipient, allowing the overlays to capture input despite the disabled state (packages/ui/primitives/document-flow/add-fields.tsx:L538-L549; packages/ui/primitives/template-flow/add-template-fields.tsx:L522-L531).",
+      "unchanged_evidence": true
+    },
+    {
+      "case": "documenso-1141",
+      "id": "1141-dropdown-free-text",
+      "severity": "medium",
+      "evidence": "The dropdown's settings provide a label and placeholder without any options (packages/ui/primitives/document-flow/field-item-advanced-settings.tsx:L181-L183,L251-L277; packages/lib/types/field-field-meta.ts:L3-L10). The recipient sees a text input under 'Select an option', and its arbitrary text is submitted as the value (apps/web/src/app/(signing)/sign/[token]/dropdown-field.tsx:L82-L95,L167-L181). The server saves it with no dropdown allowlist (packages/lib/server-only/field/sign-field-with-token.ts:L82-L98,L133-L159). The ostensibly constrained field cannot capture a selection from sender-defined options.",
+      "unchanged_evidence": true
+    },
+    {
+      "case": "documenso-1141",
+      "id": "1141-edit-existing-fields",
+      "severity": "medium",
+      "evidence": "Both field mutation schemas require fieldMeta on every element (packages/trpc/server/field-router/schema.ts:L7-L23,L27-L43). Both forms omit it when initializing any existing field, including fields without an advanced settings button (packages/ui/primitives/document-flow/add-fields.tsx:L193-L216; packages/ui/primitives/template-flow/add-template-fields.tsx:L182-L207; packages/ui/primitives/document-flow/field-item.tsx:L165-L165,L294-L313). The editor callers submit those arrays unchanged (apps/web/src/app/(dashboard)/documents/[id]/edit-document.tsx:L227-L237; apps/web/src/app/(dashboard)/templates/[id]/edit-template.tsx:L176-L181). A normal edit or re-save of existing document or template fields fails validation before persistence.",
+      "unchanged_evidence": true
+    },
+    {
+      "case": "documenso-1141",
+      "id": "1141-field-read-authorization",
+      "severity": "high",
+      "evidence": "The new getField procedure checks for a session but uses no user or team scope when querying a document or template field (packages/trpc/server/field-router/router.ts:L126-L151; packages/trpc/server/trpc.ts:L15-L29,L62-L65). The helper matches only the field and parent IDs and returns the entire row (packages/lib/server-only/field/get-field-by-id.ts:L9-L18), including persisted field text and metadata (packages/prisma/schema.prisma:L389-L407). The procedure can disclose another account's signed field values or template configuration. Authorize access to the parent before returning field data.",
+      "unchanged_evidence": true
+    },
+    {
+      "case": "documenso-1141",
+      "id": "1141-field-toolbar-keyboard-access",
+      "severity": "low",
+      "evidence": "The settings and remove buttons are mounted only after toggling settingsActive with the Card's onClick (packages/ui/primitives/document-flow/field-item.tsx:L253-L261,L294-L320). Card is a div (packages/ui/primitives/card.tsx:L9-L16,L27-L36), and this use adds no focus or keyboard activation. The buttons are unreachable by keyboard from the closed toolbar, including removal, which used to be rendered directly for enabled fields (base packages/ui/primitives/document-flow/field-item.tsx:L120-L135).",
+      "unchanged_evidence": true
+    },
+    {
+      "case": "documenso-1141",
+      "id": "1141-guest-field-configuration",
+      "severity": "medium",
+      "evidence": "The signing page permits recipients with no account login when access auth is not required (apps/web/src/app/(signing)/sign/[token]/page.tsx:L35-L49,L61-L75; packages/lib/server-only/document/is-recipient-authorized.ts:L58-L69). Radio and Checkbox derive their configured options/label from the authenticated getField query (apps/web/src/app/(signing)/sign/[token]/radio-field.tsx:L43-L63,L181-L192; apps/web/src/app/(signing)/sign/[token]/checkbox-field.tsx:L39-L58,L70-L78,L145-L155; packages/trpc/server/field-router/router.ts:L126-L135; packages/trpc/server/trpc.ts:L15-L21,L62-L65). For signed-out recipients the query cannot return data, so the configured radio choices and checkbox prompt disappear even though the token-scoped field prop is already available.",
+      "unchanged_evidence": true
+    },
+    {
+      "case": "documenso-1141",
+      "id": "1141-legacy-null-field-metadata",
+      "severity": "medium",
+      "evidence": "The migration adds a nullable JSON column without backfilling it (packages/prisma/migrations/20240507131804_add_field_meta_for_advanced_fields/migration.sql:L1-L2). The token page supplies the database fields without normalizing metadata (apps/web/src/app/(signing)/sign/[token]/page.tsx:L41-L49,L123-L135; packages/lib/server-only/field/get-fields-for-token.ts:L7-L17). TextField's cast does not change null, and it reads .label and .placeholder during rendering (apps/web/src/app/(signing)/sign/[token]/text-field.tsx:L69-L71,L170-L198). Existing text fields can crash the signing view. Number and dropdown renderers make the same assumption for metadata-less new fields, which the existing API create-field schema and writer permit (apps/web/src/app/(signing)/sign/[token]/number.tsx:L62-L62,L159-L165; apps/web/src/app/(signing)/sign/[token]/dropdown-field.tsx:L61-L61,L152-L158; packages/api/v1/schema.ts:L239-L247; packages/lib/server-only/field/create-field.ts:L88-L100).",
+      "unchanged_evidence": true
+    },
+    {
+      "case": "documenso-1141",
+      "id": "1141-metadata-edit-audit",
+      "severity": "low",
+      "evidence": "The document editor can now persist changes to fieldMeta alone (packages/lib/server-only/field/set-fields-for-document.ts:L108-L120). Its field-updated audit event is emitted only when diffFieldChanges reports changes (same file:L158-L164), and that comparator only checks position and dimensions (packages/lib/utils/document-audit-logs.ts:L141-L181). Changing a saved radio option or number limit without moving the field leaves no field-updated event.",
+      "unchanged_evidence": true
+    },
+    {
+      "case": "documenso-1141",
+      "id": "1141-metadata-update-lifecycle",
+      "severity": "medium",
+      "evidence": "The new updateField procedure writes field metadata on an owner's personal document through a lookup scoped to ownership alone (packages/trpc/server/field-router/router.ts:L153-L165; packages/lib/server-only/field/update-field.ts:L40-L78). It omits the safeguards in the normal editor write, which rejects completed documents and skips fields for recipients already sent or signed (packages/lib/server-only/field/set-fields-for-document.ts:L66-L101). Number signing enforces the saved character limit (packages/lib/server-only/field/sign-field-with-token.ts:L82-L98), so the new operation can change what a previously invited recipient is allowed to submit and can alter metadata on completed documents.",
+      "unchanged_evidence": true
+    },
+    {
+      "case": "documenso-1141",
+      "id": "1141-number-format-and-validation",
+      "severity": "medium",
+      "evidence": "The format selector offers two localized number formats but never binds the selected value to fieldState (packages/ui/primitives/document-flow/field-item-advanced-settings.tsx:L52-L62,L185-L201,L277-L293). The signer input accepts text and submits it as-is (apps/web/src/app/(signing)/sign/[token]/number.tsx:L83-L95,L180-L187). The server checks isNaN(Number(value)), which rejects the offered grouped formats yet treats empty trimmed input and non-finite numbers as numeric, then persists the original text (packages/trpc/server/field-router/schema.ts:L47-L53; packages/lib/server-only/field/sign-field-with-token.ts:L82-L98,L133-L159). The sender's character limit can also be saved as a negative number, which makes every value fail the server length check (packages/ui/primitives/document-flow/field-item-advanced-settings.tsx:L64-L71,L156-L164,L295-L303; packages/lib/types/field-field-meta.ts:L3-L10).",
+      "unchanged_evidence": true
+    },
+    {
+      "case": "documenso-1141",
+      "id": "1141-number-required-readonly",
+      "severity": "medium",
+      "evidence": "Advanced number settings expose Required and Read only toggles (packages/ui/primitives/document-flow/field-item-advanced-settings.tsx:L306-L324), but the signing UI still permits editing and signing that field regardless of readOnly (apps/web/src/app/(signing)/sign/[token]/number.tsx:L62-L95,L145-L187), and the server does not enforce it (packages/lib/server-only/field/sign-field-with-token.ts:L82-L98,L133-L159). Conversely, marking a field optional cannot allow completion: the dialog, completion and sealing each require every field to be inserted (apps/web/src/app/(signing)/sign/[token]/sign-dialog.tsx:L33-L41; packages/lib/server-only/document/complete-document-with-token.ts:L66-L75; packages/lib/server-only/document/seal-document.ts:L74-L85).",
+      "unchanged_evidence": true
+    },
+    {
+      "case": "documenso-1141",
+      "id": "1141-radio-blank-options",
+      "severity": "medium",
+      "evidence": "Radio settings use label/placeholder for the two option strings and permit saving empty strings (packages/ui/primitives/document-flow/field-item-advanced-settings.tsx:L64-L71,L120-L127,L185-L201,L225-L247). The signing choices fall back only for nullish values, and even then the visible labels have no fallback (apps/web/src/app/(signing)/sign/[token]/radio-field.tsx:L62-L63,L180-L193). Saving the default blank options leaves no nonempty choice with which to enable Save (same file:L211-L218).",
+      "unchanged_evidence": false
+    },
+    {
+      "case": "documenso-1141",
+      "id": "1141-signing-field-labels",
+      "severity": "low",
+      "evidence": "The editor initializes new fields with empty metadata (packages/ui/primitives/document-flow/add-fields.tsx:L331-L341). On the signing page, text, number and dropdown fields with no configured label consequently appear as 'Radio' (apps/web/src/app/(signing)/sign/[token]/text-field.tsx:L170-L175; apps/web/src/app/(signing)/sign/[token]/number.tsx:L159-L165; apps/web/src/app/(signing)/sign/[token]/dropdown-field.tsx:L152-L158). The default label misidentifies the input the recipient is being asked to complete.",
+      "unchanged_evidence": false
+    },
+    {
+      "case": "documenso-1141",
+      "id": "1141-signing-field-typecheck",
+      "severity": "high",
+      "evidence": "TextField, RadioField and CheckboxField require FieldWithSignatureAndFieldMeta, which intersects Field with a narrower metadata type (apps/web/src/app/(signing)/sign/[token]/text-field.tsx:L26-L29; apps/web/src/app/(signing)/sign/[token]/radio-field.tsx:L27-L30; apps/web/src/app/(signing)/sign/[token]/checkbox-field.tsx:L24-L27; packages/prisma/types/field-with-signature-and-fieldmeta.ts:L1-L7). SigningPageView still accepts Field[] and passes an unrefined Field to these renderers (apps/web/src/app/(signing)/sign/[token]/signing-page-view.tsx:L28-L33,L87-L89,L108-L119). The generated Field metadata type for the new Json? column permits scalar JSON, which is not assignable to FieldMeta | null (packages/prisma/schema.prisma:L407; packages/ui/primitives/document-flow/field-item-advanced-settings.tsx:L43-L50). This is a static prop type mismatch on the normal web build path (apps/web/package.json:L6-L11).",
+      "unchanged_evidence": true
+    },
+    {
+      "case": "documenso-1141",
+      "id": "1141-singleplayer-advanced-values",
+      "severity": "medium",
+      "evidence": "Single-player exposes Number, Radio, Checkbox and Dropdown placements, but the corresponding inputs are not rendered; the form validates optional keys and copies customText into each type (packages/ui/primitives/document-flow/add-signature.types.ts:L3-L15; packages/ui/primitives/document-flow/add-signature.tsx:L149-L167,L197-L216,L281-L389,L413-L433). The client only shows custom-text input when there is an actual TEXT field (apps/marketing/src/app/(marketing)/singleplayer/client.tsx:L260-L267). The server schema has only one customText value, and mapField uses it for all four field types in both the PDF and saved rows (packages/trpc/server/singleplayer-router/schema.ts:L12-L27; packages/trpc/server/singleplayer-router/helper.ts:L21-L40; packages/trpc/server/singleplayer-router/router.ts:L48-L55,L122-L130). These fields can be marked inserted with blank or unrelated text rather than the chosen value.",
+      "unchanged_evidence": true
+    },
+    {
+      "case": "documenso-1141",
+      "id": "1141-singleplayer-field-metadata",
+      "severity": "low",
+      "evidence": "The single-player client sends a fieldMeta object per field and an empty top-level object (apps/marketing/src/app/(marketing)/singleplayer/client.tsx:L121-L138). The schema omits the per-field property so Zod strips it, and the router forwards the shared empty object to each PDF field (packages/trpc/server/singleplayer-router/schema.ts:L18-L29; packages/trpc/server/singleplayer-router/router.ts:L48-L72). It also omits metadata when saving the fields (same file:L122-L130; packages/trpc/server/singleplayer-router/helper.ts:L32-L41). Settings entered for individual fields are lost during single-player submission.",
+      "unchanged_evidence": true
+    },
+    {
+      "case": "documenso-1141",
+      "id": "1141-singleplayer-signature-hit-area",
+      "severity": "low",
+      "evidence": "The new comma expression discards the full-size positioning classes and applies only the font class to the signature placement button (packages/ui/primitives/document-flow/single-player-mode-fields.tsx:L121-L130). That button owns placement; the parent wrapper is only a layout container (same file:L43-L66,L103-L104). Clicking the field around its text no longer places the signature as it did with the full-overlay button (base packages/ui/primitives/document-flow/single-player-mode-fields.tsx:L110-L117).",
+      "unchanged_evidence": true
+    },
+    {
+      "case": "documenso-1141",
+      "id": "1141-singleplayer-signature-preview",
+      "severity": "low",
+      "evidence": "The signature pad writes signature, but inserting the preview takes customText and sets it as the signature image (packages/ui/primitives/document-flow/add-signature.tsx:L217-L232,L331-L355). The preview displays an image from that member when nonempty (packages/ui/primitives/document-flow/single-player-mode-fields.tsx:L88-L120). A real signature therefore stays invisible when customText is empty, or the overlay tries to display unrelated text as an image. The PDF submission still reads signer.signature (packages/trpc/server/singleplayer-router/router.ts:L42-L58), so the identified regression is in the preview.",
+      "unchanged_evidence": true
+    },
+    {
+      "case": "documenso-1141",
+      "id": "1141-template-copy-metadata",
+      "severity": "medium",
+      "evidence": "The new metadata is copied when using the main template-to-document helper (packages/lib/server-only/template/create-document-from-template.ts:L198-L217). Template duplication and the API's template-to-document path copy the field type and geometry without fieldMeta (packages/lib/server-only/template/duplicate-template.ts:L76-L101; packages/lib/server-only/template/create-document-from-template-legacy.ts:L89-L111; packages/api/v1/implementation.ts:L288-L297). Duplicating or instantiating a configured template through those paths silently loses labels, radio options and numeric limits.",
+      "unchanged_evidence": true
+    },
+    {
+      "case": "documenso-674",
+      "id": "674-auth-exception-disclosure",
+      "severity": "low",
+      "evidence": "The public handlers return e.message from the entire token lookup as a 401 response (apps/web/src/pages/api/v1/[...ts-rest].tsx:L22-L30,L48-L56,L81-L89,L142-L150). The lookup includes a Prisma operation and can reject for reasons beyond token validity (packages/lib/server-only/public-api/get-user-by-token.ts:L3-L24). Unexpected data-store exceptions can therefore expose internal error details to API callers.",
+      "unchanged_evidence": false
+    },
+    {
+      "case": "documenso-674",
+      "id": "674-document-error-statuses",
+      "severity": "low",
+      "evidence": "The upload handler maps every presigning failure to 404, even when the storage transport is misconfigured (apps/web/src/pages/api/v1/[...ts-rest].tsx:L114-L134; packages/lib/universal/upload/server-actions.ts:L119-L122). The read and delete handlers also treat every exception as 'Document not found' (apps/web/src/pages/api/v1/[...ts-rest].tsx:L59-L73,L92-L112), including database failures and cancellation-email failures during DELETE (packages/lib/server-only/document/delete-document.ts:L49-L76). These are observable false not-found responses that prevent clients from distinguishing server failures from absent documents.",
+      "unchanged_evidence": true
+    },
+    {
+      "case": "documenso-674",
+      "id": "674-document-id-validation",
+      "severity": "low",
+      "evidence": "The contract declares :id paths without any path-parameter validation (packages/trpc/api-contract/contract.ts:L31-L38,L52-L71). The handlers pass Number(id) straight to the document lookup (apps/web/src/pages/api/v1/[...ts-rest].tsx:L43-L60,L75-L98,L136-L153), although the lookup expects a Prisma integer ID (packages/lib/server-only/document/get-document-by-id.ts:L3-L13; packages/prisma/schema.prisma:L139-L144). Malformed or fractional client input reaches the database layer and is treated as a missing document or an unhandled lookup error instead of an invalid request.",
+      "unchanged_evidence": true
+    },
+    {
+      "case": "documenso-674",
+      "id": "674-document-response-dates",
+      "severity": "low",
+      "evidence": "The public response schema declares createdAt, updatedAt and completedAt as Date values (packages/trpc/api-contract/schema.ts:L12-L21,L50-L53). GET and DELETE forward the records through the plain Next JSON route (apps/web/src/pages/api/v1/[...ts-rest].tsx:L33-L41,L59-L65,L95-L104,L229-L233). JSON serializes dates as strings, so the inferred client response and the wire representation disagree.",
+      "unchanged_evidence": false
+    },
+    {
+      "case": "documenso-674",
+      "id": "674-list-pagination-validation",
+      "severity": "low",
+      "evidence": "page and perPage accept arbitrary strings (packages/trpc/api-contract/schema.ts:L5-L8), and the handler uses Number conversion with defaults but no positive-integer or size checks (apps/web/src/pages/api/v1/[...ts-rest].tsx:L16-L18,L33-L41). Fractional or non-finite numbers can reach Prisma skip/take; a negative perPage reaches the query and the total-pages calculation; and there is no page-size cap (packages/lib/server-only/document/find-documents.ts:L149-L154,L176-L182). Validate and bound the parsed pagination before querying.",
+      "unchanged_evidence": true
+    },
+    {
+      "case": "documenso-674",
+      "id": "674-list-signing-credentials",
+      "severity": "high",
+      "evidence": "The new list handler forwards raw document records and does not enable ts-rest response validation or explicitly project the response (apps/web/src/pages/api/v1/[...ts-rest].tsx:L33-L41,L229-L233; packages/trpc/server/public-api/ts-rest.ts:L1-L3). The default query includes pending documents owned by someone else when the user is a recipient, and loads every Recipient row (packages/lib/server-only/document/find-documents.ts:L24-L29,L53-L78,L149-L167). Those rows contain signing tokens (packages/prisma/schema.prisma:L198-L209), which are recipient credentials (packages/lib/server-only/field/sign-field-with-token.ts:L21-L32). The new public API thus exposes co-recipients' signing credentials. The existing session-based dashboard already consumes the same unprojected result (apps/web/src/app/(dashboard)/documents/page.tsx:L40-L50,L108-L110; apps/web/src/app/(dashboard)/documents/data-table.tsx:L1,L23-L29); this issue is the additional API-token surface.",
+      "unchanged_evidence": true
+    },
+    {
+      "case": "documenso-674",
+      "id": "674-send-completed-document",
+      "severity": "medium",
+      "evidence": "The send route rejects only PENDING before writing recipients, fields and optional email metadata (apps/web/src/pages/api/v1/[...ts-rest].tsx:L153-L210). The recipient and field setters are owner-scoped but have no completed-document guard (packages/lib/server-only/recipient/set-recipients-for-document.ts:L21-L49,L70-L102; packages/lib/server-only/field/set-fields-for-document.ts:L24-L35,L52-L109). The recipient setter can replace recipients and cascade deletion to their fields (packages/prisma/schema.prisma:L227-L241). sendDocument refuses COMPLETED only after those writes (packages/lib/server-only/document/send-document.tsx:L36-L46). A rejected send can therefore change the recipient or field records of an already signed document.",
+      "unchanged_evidence": true
+    },
+    {
+      "case": "documenso-674",
+      "id": "674-send-field-layout-validation",
+      "severity": "medium",
+      "evidence": "The send schema accepts a numeric page and geometry without bounds, and the route persists these values before sending (packages/trpc/api-contract/schema.ts:L23-L38; apps/web/src/pages/api/v1/[...ts-rest].tsx:L185-L210). The field helper writes the page and geometry without checking the PDF (packages/lib/server-only/field/set-fields-for-document.ts:L84-L92). A field on a page beyond the end of the file has no valid placement, and the sealing renderer explicitly throws when that page is absent (packages/lib/server-only/document/seal-document.ts:L67-L74; packages/lib/server-only/pdf/insert-field-in-pdf.ts:L23-L41). Validate the layout before inviting recipients.",
+      "unchanged_evidence": true
+    },
+    {
+      "case": "documenso-674",
+      "id": "674-send-missing-document",
+      "severity": "low",
+      "evidence": "The send route calls getDocumentById outside its catch and expects a falsy result for the documented 404 (apps/web/src/pages/api/v1/[...ts-rest].tsx:L153-L162,L173-L174,L218-L225; packages/trpc/api-contract/contract.ts:L52-L61). The owner-scoped lookup uses findFirstOrThrow (packages/lib/server-only/document/get-document-by-id.ts:L8-L18). For an absent or inaccessible document, the lookup throws before the 404 branch, so the route fails with an unhandled error.",
+      "unchanged_evidence": true
+    },
+    {
+      "case": "documenso-674",
+      "id": "674-send-nonatomic-setup",
+      "severity": "medium",
+      "evidence": "The send handler commits recipient, field and metadata changes in separate stages before attempting delivery (apps/web/src/pages/api/v1/[...ts-rest].tsx:L173-L225). It supplies no field IDs. The unchanged setter retains existing fields by matching signer email but only updates fields matched by ID (packages/lib/server-only/field/set-fields-for-document.ts:L44-L66,L68-L109). Sending a prepared draft for the same signer can append duplicate fields, and a failed delivery leaves a draft whose retry can append them again because the send helper updates PENDING after mailing (packages/lib/server-only/document/send-document.tsx:L74-L108). Recipients can be asked to fill fields absent from the intended final layout.",
+      "unchanged_evidence": true
+    },
+    {
+      "case": "documenso-674",
+      "id": "674-token-copy-status",
+      "severity": "low",
+      "evidence": "copyToken announces success for any resolved copy promise (apps/web/src/components/forms/token.tsx:L70-L77). The hook resolves false when the clipboard is unavailable or a write fails (packages/lib/client-only/hooks/use-copy-to-clipboard.ts:L11-L31). The false success is especially misleading on a screen that asks the user to save the newly shown secret before leaving (apps/web/src/components/forms/token.tsx:L162-L174).",
+      "unchanged_evidence": true
+    },
+    {
+      "case": "documenso-674",
+      "id": "674-token-delete-confirmation-reset",
+      "severity": "low",
+      "evidence": "The token deletion form is owned by the dialog component, but the reset effect reads the browser global open instead of its isOpen state (apps/web/src/components/(dashboard)/settings/token/delete-token-dialog.tsx:L44-L53,L64-L69,L96-L106). Closing and reopening does not reset the form, so a previous confirmation phrase and dirty state can carry over into a later deletion attempt (same file:L124-L164).",
+      "unchanged_evidence": false
+    },
+    {
+      "case": "documenso-674",
+      "id": "674-token-delete-toast",
+      "severity": "low",
+      "evidence": "The deletion failure toast says that deleting 'this team' failed even though it follows the API-token deletion mutation (apps/web/src/components/(dashboard)/settings/token/delete-token-dialog.tsx:L71-L92). This misidentifies the action that failed.",
+      "unchanged_evidence": false
+    },
+    {
+      "case": "documenso-674",
+      "id": "674-token-expiry-display",
+      "severity": "low",
+      "evidence": "The token list's Expires row tests token.expires but formats token.createdAt (apps/web/src/components/forms/token.tsx:L140-L151). Expiring tokens display their creation date instead of the expiry enforced by the API.",
+      "unchanged_evidence": false
+    },
+    {
+      "case": "documenso-674",
+      "id": "674-token-list-error",
+      "severity": "low",
+      "evidence": "The query can fail (packages/trpc/server/api-token-router/router.ts:L15-L24), but the token form reads only data and isLoading (apps/web/src/components/forms/token.tsx:L45-L49). On an initial failure it renders neither an empty-state explanation nor an error, only an empty list after loading (same file:L115-L131,L159-L161). An owner cannot tell that existing tokens were not fetched.",
+      "unchanged_evidence": false
+    },
+    {
+      "case": "documenso-674",
+      "id": "674-token-operation-status",
+      "severity": "low",
+      "evidence": "The new token router translates every service failure to BAD_REQUEST (packages/trpc/server/api-token-router/router.ts:L15-L24,L27-L42,L45-L59,L62-L77), including unexpected persistence failures from the list, create and delete queries (packages/lib/server-only/public-api/get-all-user-tokens.ts:L7-L19; packages/lib/server-only/public-api/create-api-token.ts:L20-L27; packages/lib/server-only/public-api/delete-api-token-by-id.ts:L8-L14). A valid token-management request during a database failure is reported as a client error.",
+      "unchanged_evidence": false
+    },
+    {
+      "case": "documenso-674",
+      "id": "674-token-storage",
+      "severity": "medium",
+      "evidence": "Token creation persists the generated digest and returns it as the credential (packages/lib/server-only/public-api/create-api-token.ts:L13-L33; apps/web/src/components/forms/token.tsx:L45-L49). Authentication compares the supplied credential directly to that stored value (packages/lib/server-only/public-api/get-user-by-token.ts:L3-L24). Thus a read of the token table exposes usable credentials despite the generation-time hash. The owner-scoped getTokenById procedure also returns the full row, contrary to the one-time display promise (packages/trpc/server/api-token-router/router.ts:L27-L36; packages/lib/server-only/public-api/get-api-token-by-id.ts:L8-L14; apps/web/src/components/forms/token.tsx:L162-L168).",
+      "unchanged_evidence": false
+    },
+    {
+      "case": "documenso-674",
+      "id": "674-upload-authorization",
+      "severity": "medium",
+      "evidence": "The create-document handler issues a storage upload grant without checking the API token (apps/web/src/pages/api/v1/[...ts-rest].tsx:L114-L126). The contract requires only a string header (packages/trpc/api-contract/contract.ts:L76-L78; packages/trpc/api-contract/schema.ts:L63-L65). The presigner treats the session as an optional key prefix and still signs the PUT without it (packages/lib/universal/upload/server-actions.ts:L20-L56). On S3 deployments, the route therefore grants writes to the configured upload bucket without authenticating or attributing the caller.",
+      "unchanged_evidence": true
+    },
+    {
+      "case": "documenso-674",
+      "id": "674-upload-registration",
+      "severity": "medium",
+      "evidence": "POST /documents returns a presigned URL and key without creating a document or document-data row (apps/web/src/pages/api/v1/[...ts-rest].tsx:L114-L134). The public contract offers no follow-up operation to register the key, and send-for-signing requires an existing document ID (packages/trpc/api-contract/contract.ts:L41-L74; apps/web/src/pages/api/v1/[...ts-rest].tsx:L153-L162). Compare the normal upload flow, which creates both records (apps/web/src/app/(dashboard)/documents/upload-document.tsx:L42-L52). The endpoint also always calls the S3 presigner, whose client rejects the documented default database transport (packages/lib/universal/upload/server-actions.ts:L119-L122; .env.example:L28-L30). An API-only caller cannot turn an upload into a signable document through this contract.",
+      "unchanged_evidence": true
+    },
+    {
+      "case": "documenso-674",
+      "id": "674-user-deletion-restricted",
+      "severity": "low",
+      "evidence": "The migration adds an ON DELETE RESTRICT foreign key from ApiToken to User (packages/prisma/migrations/20231123132053_public_api_api_token/migration.sql:L5-L21; packages/prisma/schema.prisma:L71-L80). The existing deleteUser helper calls prisma.user.delete without deleting tokens (packages/lib/server-only/user/delete-user.ts:L7-L24). Issuing a token now blocks that deletion path until the user's tokens are removed, including expired tokens.",
+      "unchanged_evidence": true
+    },
+    {
+      "case": "smatchet-2635",
+      "id": "smatchet-2635-archive-command-path",
+      "severity": "low",
+      "evidence": "docs/plans/active/cr-gate-v1-findings-layout.md:224–227 says to run bash agents/scripts/core/test-plan-index.sh --fix from the repository root. That path is absent from the pinned tree. .gitmodules:1–4 mounts the layer at agent-layer, and .github/workflows/doc-validation.yml:91,381–383 invokes the script under that mount. The documented command cannot regenerate the index.",
+      "unchanged_evidence": true
+    },
+    {
+      "case": "smatchet-2635",
+      "id": "smatchet-2635-carry-forward-findings-barrier",
+      "severity": "medium",
+      "evidence": ".github/actions/cr-finding-gate/action.yml:1303–1305 introduces a terminal success that explicitly reports findings. The carry-forward scan at lines 530–561 recognizes findings only from prior failures and does not recognize this success as a clean credential. If no failure was posted, the scan skips this reviewed commit and can carry a still-older otherwise eligible clean verdict at lines 578–585, bypassing the findings barrier.",
+      "unchanged_evidence": true
+    },
+    {
+      "case": "smatchet-2635",
+      "id": "smatchet-2635-conflicting-layout-versions",
+      "severity": "medium",
+      "evidence": ".github/actions/cr-finding-gate/action.yml:1153–1155 tests for v1 before testing for unsupported layouts, and lines 1241–1257 accept any body containing v1 under the mixed-layout guard. A body with conflicting layout declarations can therefore reach the resolved success at lines 1303–1305 with its unsupported content unvalidated.",
+      "unchanged_evidence": false
+    },
+    {
+      "case": "smatchet-2635",
+      "id": "smatchet-2635-documented-heading-verdict",
+      "severity": "low",
+      "evidence": "docs/plans/active/cr-gate-v1-findings-layout.md:166–173 promises clean success with the Actionable heading above Additional comments. The same plan at lines 67–76 and the test at tests/bats/cr_finding_gate.bats:2986–2994 require retry for that exact shape. The verification instructions give the opposite expected result.",
+      "unchanged_evidence": false
+    },
+    {
+      "case": "smatchet-2635",
+      "id": "smatchet-2635-duplicate-markers-undercount",
+      "severity": "medium",
+      "evidence": ".github/actions/cr-finding-gate/action.yml:1272–1281 deduplicates markers by hash for the declared count but subtracts the raw marker count when calculating badge-only findings. A repeated marker can consume a badge count for a separate finding whose marker is missing. That finding contributes nothing to unmatched, so the gate can report resolved success at lines 1303–1305 without its thread.",
+      "unchanged_evidence": false
+    },
+    {
+      "case": "smatchet-2635",
+      "id": "smatchet-2635-inconsistent-batch-counts",
+      "severity": "medium",
+      "evidence": ".github/actions/cr-finding-gate/action.yml:1253–1259 compares unique batch indices with the total declared by the first record for a publication, without checking that other records agree on that total. Conflicting metadata can therefore be accepted as complete even though batches declared by another record have not been seen; that defeats the wait before a success verdict.",
+      "unchanged_evidence": false
+    },
+    {
+      "case": "smatchet-2635",
+      "id": "smatchet-2635-legacy-layout-misclassification",
+      "severity": "medium",
+      "evidence": ".github/actions/cr-finding-gate/action.yml:1145–1166 searches the entire review body for marker text, including a bare actionable-inline or actionable-findings-layout token. A legacy review discussing those parser tokens in ordinary finding text can be routed to v1 or retry before its valid count is read, losing the legacy verdict at lines 1428–1431. The captured review shows that generated bodies include free-form quoted material (tests/fixtures/github/cr_review_v1_layout_pr2620.txt:56–75).",
+      "unchanged_evidence": true
+    },
+    {
+      "case": "smatchet-2635",
+      "id": "smatchet-2635-orphan-thread-on-moved-head",
+      "severity": "medium",
+      "evidence": ".github/workflows/cr-finding-gate.yml:127–158 can target an earlier review commit after the PR head moves. In .github/actions/cr-finding-gate/action.yml:1269–1281, unresolved threads with an unknown review commit are added to the requested SHA's open count without regard to the live head; lines 1300–1301 and 97–100 can then write a terminal findings failure to that earlier SHA based on a thread unrelated to it.",
+      "unchanged_evidence": true
+    },
+    {
+      "case": "smatchet-2635",
+      "id": "smatchet-2635-thread-path-aliases",
+      "severity": "medium",
+      "evidence": ".github/actions/cr-finding-gate/action.yml:1246–1247 retains raw link paths, and lines 1274–1280 give each thread both a raw and a URI-encoded path key. Declaration groups are counted independently, so when two distinct markers use different path spellings for the same position, one resolved thread can satisfy both groups. The gate reports success even though two declarations require two threads.",
+      "unchanged_evidence": false
+    },
+    {
+      "case": "smatchet-2635",
+      "id": "smatchet-2635-thread-provenance",
+      "severity": "high",
+      "evidence": ".github/actions/cr-finding-gate/action.yml:796–800 queries the opening review's commit but no review or comment identity; lines 1241–1247 and 1268–1280 pool declarations and threads across the SHA and match only file and end line. An unrelated resolved CodeRabbit thread at that location from a different review on the same SHA can satisfy a declaration whose own thread was never posted. Lines 1303–1305 then report all declared findings resolved.",
+      "unchanged_evidence": false
+    },
+    {
+      "case": "smatchet-2635",
+      "id": "smatchet-2635-unreadable-review-masked-by-count",
+      "severity": "high",
+      "evidence": ".github/actions/cr-finding-gate/action.yml:1245–1255,1281 records the heading and digit warnings but lines 1303–1313 consult them only when the combined declared count is zero. A same-SHA v1 body with an unreadable actionable section can be ignored when another v1 body has a counted, resolved finding. The gate then reports success even though the first review's findings were never accounted for; tests/bats/cr_finding_gate.bats:3007–3012 verifies retry for this unreadable shape in isolation.",
+      "unchanged_evidence": false
+    },
+    {
+      "case": "smatchet-2635",
+      "id": "smatchet-2635-unreadable-thread-author",
+      "severity": "medium",
+      "evidence": ".github/actions/cr-finding-gate/action.yml:1263–1268 validates the first comment object but accepts a null or missing author; is_cr at line 1238 interprets that as non-CodeRabbit. An unresolved thread the gate cannot attribute is excluded from the open count at lines 1268–1281, allowing the gate to report clean at lines 1309–1310 despite unreadable thread evidence.",
+      "unchanged_evidence": false
+    },
+    {
+      "case": "smatchet-2635",
+      "id": "smatchet-2635-unscoped-metadata-scans",
+      "severity": "medium",
+      "evidence": ".github/actions/cr-finding-gate/action.yml:1245–1259 scans whole v1 bodies for inline markers, badge counts and publication metadata. The real fixture places declarations in the actionable list and publication metadata in a final trailer (tests/fixtures/github/cr_review_v1_layout_pr2620.txt:5–13,191). Quoted material elsewhere can be mistaken for a finding or a publication batch, blocking resolved reviews or making an incomplete publication appear complete.",
+      "unchanged_evidence": false
+    },
+    {
+      "case": "wayfare-998",
+      "id": "wayfare-998-01",
+      "severity": "high",
+      "evidence": "At head, .github/scripts/auto-merge-gate.sh:281–296 filters formal reviews by head_sha but has no commit check for fallback issue comments. The changed parser at .github/scripts/auto-merge-gate.sh:310–311 now accepts a stale parenthesized zero where the base held absent another recognized verdict. The new clean test exercises the issue-comment path (automerge/gate_test.go:301–308, 672–680). An otherwise eligible new head can be enqueued without its own review, and the merge notice claims a clean review (.github/scripts/auto-merge-gate.sh:345–350, 468–492, 525–529).",
+      "unchanged_evidence": true
+    },
+    {
+      "case": "wayfare-998",
+      "id": "wayfare-998-02",
+      "severity": "medium",
+      "evidence": "At head, .github/scripts/auto-merge-gate.sh:304–311 describes a parenthesized verdict but the new match ends at the digits, without requiring a closing parenthesis or locating the verdict line. A malformed parenthesized count or incidental prose can thus be interpreted as a clean verdict and let an otherwise eligible PR proceed, instead of holding on an unparseable review (automerge/gate_test.go:672–680; docs/auto-merge.md:37).",
+      "unchanged_evidence": false
+    },
+    {
+      "case": "wayfare-998",
+      "id": "wayfare-998-03",
+      "severity": "low",
+      "evidence": "The updated Gate 6 row at head docs/auto-merge.md:37 says a repository-wide skip does not hold, but docs/auto-merge.md:75–84 describes that exact skip as a hold today. The skip scenario at automerge/gate_test.go:706–718 expects merge handoff. The new contradiction leaves contributors and maintainers with conflicting guidance on whether the skip requires manual intervention.",
+      "unchanged_evidence": true
+    }
+  ],
+  "verdicts": [
+    {
+      "finding": "finding-001",
+      "issue": "674-token-expiry-display",
+      "reason": "Confirmed: the Expires row formats createdAt after checking expires (apps/web/src/components/forms/token.tsx:L146-L150).",
+      "cites_unchanged": false
+    },
+    {
+      "finding": "finding-002",
+      "issue": "674-list-pagination-validation",
+      "reason": "The URL parameters can start as strings. The handler converts them with Number but never ensures positive integers before passing them to skip/take (packages/trpc/api-contract/schema.ts:L5-L8; apps/web/src/pages/api/v1/[...ts-rest].tsx:L16-L18,L33-L33; packages/lib/server-only/document/find-documents.ts:L149-L154). The actionable concern is the missing integer validation.",
+      "cites_unchanged": true
+    },
+    {
+      "finding": "finding-003",
+      "issue": null,
+      "reason": "The comment requests a readability refactor and does not identify that the comma expression at packages/ui/primitives/document-flow/single-player-mode-fields.tsx:L122-L127 discards the button's hit-area classes. That behavioral defect is recorded independently.",
+      "cites_unchanged": false
+    },
+    {
+      "finding": "finding-004",
+      "issue": null,
+      "reason": "There is already a falsy check (apps/web/src/pages/api/v1/[...ts-rest].tsx:L153-L162). The helper returns a record or throws (packages/lib/server-only/document/get-document-by-id.ts:L8-L18); the distinct defect is failure to handle that throw, not a null dereference.",
+      "cites_unchanged": true
+    },
+    {
+      "finding": "finding-005",
+      "issue": "674-token-storage",
+      "reason": "Confirmed: the persisted token is the credential returned at creation and verified by direct equality (packages/lib/server-only/public-api/create-api-token.ts:L15-L33; packages/lib/server-only/public-api/get-user-by-token.ts:L3-L15,L21-L24). The generation hash does not protect the accepted credential at rest.",
+      "cites_unchanged": false
+    },
+    {
+      "finding": "finding-006",
+      "issue": null,
+      "reason": "The Cancel handler receives a truthy click event, so it sets isOpen to false and closes the controlled dialog (apps/web/src/components/(dashboard)/settings/token/delete-token-dialog.tsx:L102-L106,L150-L157). The confusing parameter name does not break Cancel. The separate form reset bug is at L96-L100.",
+      "cites_unchanged": false
+    },
+    {
+      "finding": "finding-007",
+      "issue": "674-document-error-statuses",
+      "reason": "Confirmed: presigning exceptions return 404 (apps/web/src/pages/api/v1/[...ts-rest].tsx:L117-L134), including an unsupported server-side storage configuration (packages/lib/universal/upload/server-actions.ts:L119-L122).",
+      "cites_unchanged": true
+    },
+    {
+      "finding": "finding-008",
+      "issue": "wayfare-998-01",
+      "reason": "The unchanged fallback at .github/scripts/auto-merge-gate.sh:289–296 does not bind a comment to head_sha, and the new parenthesized parser extends that gap. The base already accepted both colon counts and the no-actionable-comments summary.",
+      "cites_unchanged": true
+    },
+    {
+      "finding": "finding-009",
+      "issue": null,
+      "reason": "Extracting repeated token checks (apps/web/src/pages/api/v1/[...ts-rest].tsx:L22-L30,L48-L56,L81-L89,L142-L150) is a refactor suggestion. The comment does not identify an incorrect check or the unauthenticated upload handler.",
+      "cites_unchanged": false
+    },
+    {
+      "finding": "finding-010",
+      "issue": null,
+      "reason": "Prisma 5.4.2 (packages/prisma/package.json:L20-L25) allows a unique id and an additional userId predicate in the same unique filter. ApiToken.id is the primary key (packages/prisma/schema.prisma:L71-L79), so the delete's owner filter is valid (packages/lib/server-only/public-api/delete-api-token-by-id.ts:L8-L14).",
+      "cites_unchanged": true
+    },
+    {
+      "finding": "finding-011",
+      "issue": null,
+      "reason": "Creation shows the snippet (apps/web/src/components/forms/token.tsx:L79-L93), and only a successful deletion of that newly created token toggles it off (same file:L59-L68; apps/web/src/components/(dashboard)/settings/token/delete-token-dialog.tsx:L58-L62). An explicit false is clearer, but the comment does not demonstrate an incorrect state on this path.",
+      "cites_unchanged": false
+    },
+    {
+      "finding": "finding-012",
+      "issue": "1141-radio-blank-options",
+      "reason": "The incomplete option handling produces a functional failure: blank option configuration can be saved (packages/ui/primitives/document-flow/field-item-advanced-settings.tsx:L64-L71,L120-L127,L185-L201,L225-L247), then neither radio item supplies the nonempty value required by Save (apps/web/src/app/(signing)/sign/[token]/radio-field.tsx:L62-L63,L181-L193,L211-L218).",
+      "cites_unchanged": false
+    },
+    {
+      "finding": "finding-013",
+      "issue": null,
+      "reason": "The radio Save button is already disabled when the selection is empty, and onSign also declines an empty value (apps/web/src/app/(signing)/sign/[token]/radio-field.tsx:L84-L95,L211-L218).",
+      "cites_unchanged": false
+    },
+    {
+      "finding": "finding-014",
+      "issue": "smatchet-2635-documented-heading-verdict",
+      "reason": "The verification bullet promises a pass for the empty Actionable section, but the plan's verdict and the new test specifically require retry when the heading remains.",
+      "cites_unchanged": false
+    },
+    {
+      "finding": "finding-015",
+      "issue": "674-token-operation-status",
+      "reason": "The new catches map unexpected Prisma failures to BAD_REQUEST even for valid requests (packages/trpc/server/api-token-router/router.ts:L15-L24,L45-L59,L62-L77; packages/lib/server-only/public-api/delete-api-token-by-id.ts:L8-L14). This is an error classification issue; adding observability alone would not correct the response.",
+      "cites_unchanged": false
+    },
+    {
+      "finding": "finding-016",
+      "issue": "smatchet-2635-conflicting-layout-versions",
+      "reason": "A v1 marker takes precedence over a conflicting unsupported layout declaration within the same body, which also passes the mixed-layout check and can receive resolved success.",
+      "cites_unchanged": false
+    },
+    {
+      "finding": "finding-017",
+      "issue": "issue-006",
+      "reason": "Wrongly typed OWS metadata in an otherwise routable trigger can now throw after workspace creation and fail the step. Missing optional text falls back safely, and the typed portal publisher normally emits strings. Compensation applies to dispatched CREATE/UPDATE steps; PROVISION_WORKSPACE is a standalone operation.",
+      "cites_unchanged": true
+    },
+    {
+      "finding": "finding-018",
+      "issue": "1141-singleplayer-advanced-values",
+      "reason": "The checkbox and dropdown branches both use the shared customText rather than their own selections (packages/trpc/server/singleplayer-router/helper.ts:L21-L30; packages/trpc/server/singleplayer-router/schema.ts:L12-L27). The selected value needs a string representation for the existing PDF and field storage paths; a boolean by itself is not the fix (packages/lib/server-only/pdf/insert-field-in-pdf.ts:L76-L100; packages/prisma/schema.prisma:L401-L402).",
+      "cites_unchanged": true
+    },
+    {
+      "finding": "finding-019",
+      "issue": null,
+      "reason": "Validation failures and storage-write exceptions already have distinct failure paths with toasts (packages/ui/primitives/document-flow/field-item-advanced-settings.tsx:L185-L211). The comment suggests more specific wording and extracting a helper without identifying a failed save caused by either.",
+      "cites_unchanged": false
+    },
+    {
+      "finding": "finding-020",
+      "issue": null,
+      "reason": "The requested class refactor is stylistic. The comment does not identify the separate interaction regression introduced by switching the disabled/passive styles to active-only pointer suppression (packages/ui/primitives/document-flow/field-item.tsx:L228-L230).",
+      "cites_unchanged": false
+    },
+    {
+      "finding": "finding-021",
+      "issue": null,
+      "reason": "These are fixed durations (packages/lib/constants/time.ts:L4-L7); token creation adds ONE_YEAR as a TTL (packages/lib/server-only/public-api/create-api-token.ts:L20-L26). The comment does not establish a requirement for a calendar-month or anniversary expiry.",
+      "cites_unchanged": true
+    },
+    {
+      "finding": "finding-022",
+      "issue": null,
+      "reason": "The toolbar is gated on !disabled, and the settings button renders only for field types with advanced settings (packages/ui/primitives/document-flow/field-item.tsx:L165-L165,L294-L313). There is no inapplicable settings button on the indicated path.",
+      "cites_unchanged": false
+    },
+    {
+      "finding": "finding-023",
+      "issue": "smatchet-2635-unreadable-thread-author",
+      "reason": "A first-comment object with a null author passes validation, then is filtered out as non-CodeRabbit, so its unresolved state cannot prevent a clean verdict.",
+      "cites_unchanged": false
+    },
+    {
+      "finding": "finding-024",
+      "issue": "674-document-id-validation",
+      "reason": "Confirmed: get, delete and send all pass unchecked Number conversions to the Prisma document lookup (apps/web/src/pages/api/v1/[...ts-rest].tsx:L59-L60,L92-L98,L153-L153; packages/lib/server-only/document/get-document-by-id.ts:L3-L13).",
+      "cites_unchanged": true
+    },
+    {
+      "finding": "finding-025",
+      "issue": "674-token-list-error",
+      "reason": "On a failed query there is no error state, and the loader branch no longer applies; the page silently renders an empty list (apps/web/src/components/forms/token.tsx:L45-L45,L115-L131,L159-L161; packages/trpc/server/api-token-router/router.ts:L16-L24).",
+      "cites_unchanged": false
+    },
+    {
+      "finding": "finding-026",
+      "issue": null,
+      "reason": "The static Tailwind class table makes classes available to the compiler (packages/ui/primitives/template-flow/add-template-fields.tsx:L69-L91). The comment proposes an implementation cleanup without an incorrect class or a demonstrated cost.",
+      "cites_unchanged": false
+    },
+    {
+      "finding": "finding-027",
+      "issue": null,
+      "reason": "The radio dialog renders two items and changes state on selection (apps/web/src/app/(signing)/sign/[token]/radio-field.tsx:L174-L194). The comment provides no evidence of a rendering problem for React.memo to address.",
+      "cites_unchanged": false
+    },
+    {
+      "finding": "finding-028",
+      "issue": "674-token-delete-toast",
+      "reason": "Confirmed: a failed token deletion is described as a failed team deletion (apps/web/src/components/(dashboard)/settings/token/delete-token-dialog.tsx:L71-L92).",
+      "cites_unchanged": false
+    },
+    {
+      "finding": "finding-029",
+      "issue": null,
+      "reason": "The comment requests an explanation and misses the validation defect: the Number coercion followed by isNaN does not reject blank or non-finite input (packages/lib/server-only/field/sign-field-with-token.ts:L82-L98).",
+      "cites_unchanged": false
+    },
+    {
+      "finding": "finding-030",
+      "issue": null,
+      "reason": "The expiry response follows an exact match on the secret; unknown credentials receive the same not-found message (packages/lib/server-only/public-api/get-user-by-token.ts:L3-L24). The comment does not establish sensitive information disclosure to a caller without the credential. Returning raw unexpected exceptions is a separate defect.",
+      "cites_unchanged": false
+    },
+    {
+      "finding": "finding-031",
+      "issue": null,
+      "reason": "Existing nativeId values come from integer Field.id; newly appended fields omit nativeId and are already excluded by the guard (packages/prisma/schema.prisma:L389-L392; packages/ui/primitives/document-flow/add-fields.tsx:L199-L212,L331-L341; packages/ui/primitives/template-flow/add-template-fields.tsx:L188-L203,L315-L327; packages/ui/primitives/document-flow/field-item-advanced-settings.tsx:L103-L114). The comment identifies no non-finite value from a supported form path.",
+      "cites_unchanged": true
+    },
+    {
+      "finding": "finding-032",
+      "issue": null,
+      "reason": "The hooks already use route-specific enabled conditions (packages/ui/primitives/document-flow/field-item-advanced-settings.tsx:L81-L114). The comment proposes combining them without demonstrating redundant fetching on the ordinary editor paths or identifying the separate scope/hydration failure.",
+      "cites_unchanged": false
+    },
+    {
+      "finding": "finding-033",
+      "issue": "smatchet-2635-archive-command-path",
+      "reason": "The root-relative command points to an absent file; the pinned submodule mount and doc-validation caller place the script under agent-layer/.",
+      "cites_unchanged": true
+    },
+    {
+      "finding": "finding-034",
+      "issue": "674-token-copy-status",
+      "reason": "The hook returns false on failure; the caller ignores that result and shows success (packages/lib/client-only/hooks/use-copy-to-clipboard.ts:L11-L31; apps/web/src/components/forms/token.tsx:L70-L77). Handling only rejected promises would still miss this failure.",
+      "cites_unchanged": true
+    },
+    {
+      "finding": "finding-035",
+      "issue": null,
+      "reason": "Radio removal already catches failures, logs them and displays an error toast (apps/web/src/app/(signing)/sign/[token]/radio-field.tsx:L127-L144). The suggestion does not identify an unhandled case or state bug.",
+      "cites_unchanged": false
+    },
+    {
+      "finding": "finding-036",
+      "issue": "674-auth-exception-disclosure",
+      "reason": "Confirmed: the public 401 responses expose e.message from a helper that can throw unexpected data-store exceptions (apps/web/src/pages/api/v1/[...ts-rest].tsx:L22-L30,L48-L56,L81-L89,L142-L150; packages/lib/server-only/public-api/get-user-by-token.ts:L3-L15).",
+      "cites_unchanged": false
+    },
+    {
+      "finding": "finding-037",
+      "issue": null,
+      "reason": "The createSinglePlayerDocument call is already awaited inside a try/catch with a failure toast (apps/marketing/src/app/(marketing)/singleplayer/client.tsx:L118-L151); that handling is present at the base as well (base same file:L117-L148).",
+      "cites_unchanged": true
+    },
+    {
+      "finding": "finding-038",
+      "issue": "674-user-deletion-restricted",
+      "reason": "The migration explicitly uses RESTRICT, and the existing deleteUser helper does not remove token rows first (packages/prisma/migrations/20231123132053_public_api_api_token/migration.sql:L20-L21; packages/lib/server-only/user/delete-user.ts:L7-L24). This blocks deletion for a user with issued tokens.",
+      "cites_unchanged": true
+    },
+    {
+      "finding": "finding-039",
+      "issue": null,
+      "reason": "This is a request to recheck security without identifying a mechanism. The generator uses cryptographic random bytes (packages/lib/server-only/public-api/create-api-token.ts:L13-L18). Finding 005 identifies the separate concrete problem with persisting the usable credential.",
+      "cites_unchanged": false
+    }
+  ]
+}

@@ -1,0 +1,32 @@
+{
+  "id": "wayfare-998",
+  "repository": "Wayfare-labs/wayfare",
+  "change": 998,
+  "review": 6130528720,
+  "split": "held-out",
+  "base": "e6e9484dcc32e8f6c7ca399e55fc93f5a5593a75",
+  "head": "d828cd4cdd5616a7adef010bd8853e6062d0bb3a",
+  "history_cutoff": "2026-12-01T11:42:24Z",
+  "patch_sha256": "d477b83a393492be840a5c5f476baab4e5dceecc8568062a89a4817c33b871dc",
+  "body_locations": [
+    ".github/scripts/auto-merge-gate.sh:293-296"
+  ],
+  "forge": "github",
+  "git_url": "https://github.com/Wayfare-labs/wayfare.git",
+  "review_url": "https://github.com/Wayfare-labs/wayfare/pull/998#pullrequestreview-6130528720",
+  "files": 3,
+  "insertions": 57,
+  "deletions": 5,
+  "findings": [
+    {
+      "id": "body:.github/scripts/auto-merge-gate.sh:293-296",
+      "kind": "outside-diff",
+      "url": "https://github.com/Wayfare-labs/wayfare/pull/998#pullrequestreview-6130528720",
+      "path": ".github/scripts/auto-merge-gate.sh",
+      "side": "head",
+      "line": 293,
+      "end_line": 296,
+      "text": "**A CodeRabbit comment from an earlier commit can pass the review gate.**\n\nWhen the current head commit has no CodeRabbit review, the gate falls back to the last CodeRabbit issue comment on the PR. That fallback does not check which commit the comment reviewed. If that older comment contains `Actionable comments posted (0)`, the new parser reads it as zero actionable comments. The gate then records a clean review for a commit CodeRabbit has not reviewed. The merge comment repeats this claim.\n\nThe fallback existed before this PR, but only for the colon form. Before this PR, the parenthesized form was unparseable and held the gate. This PR extends the stale path to that form.\n\nA verdict must apply to `head_sha`. If no CodeRabbit review exists for `head_sha`, the gate must keep waiting, as gate 6 already states for the absent case. A zero-count review for `head_sha` must remain accepted. Issue comments do not expose the commit they review in the inspected code, so choose how to bind them to `head_sha` before changing this branch."
+    }
+  ]
+}

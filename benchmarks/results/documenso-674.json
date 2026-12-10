@@ -1,0 +1,46 @@
+{
+    "base": "e4b7747f663412f4af6021796e423d5c5c4e86e6",
+    "head": "e79d3855349dee74be5be8a036653d267d9f9bd5",
+    "stages": {
+        "ai": "partial",
+        "security": "partial"
+    },
+    "summary": "No actionable issues found in the provided Git changes.",
+    "findings": [],
+    "errors": [],
+    "context": {
+        "files": 755,
+        "changed": 24,
+        "references": [
+            "apps/web/src/components/(dashboard)/layout/profile-dropdown.tsx",
+            "apps/marketing/src/components/(marketing)/single-player-mode/single-player-mode-success.tsx",
+            "apps/marketing/src/components/(marketing)/hero.tsx"
+        ],
+        "omitted": 1,
+        "scanners": [
+            "credentials",
+            "transport"
+        ],
+        "indexed": 662,
+        "index_omitted": 93,
+        "cache_hits": 0,
+        "budget": 12000,
+        "input_bytes": 9126,
+        "tokens_upper_bound": 9726,
+        "history_count": 0,
+        "retrieval_ms": 161,
+        "changed_sent": 4,
+        "truncated": 1
+    },
+    "versions": {
+        "engine": "3",
+        "index": "3"
+    },
+    "model": "qwen2.5-coder-3b-instruct-q4_k_m",
+    "usage": {
+        "input_tokens": 2732,
+        "output_tokens": 28,
+        "latency_ms": 2042
+    },
+    "elapsed_ms": 2204
+}

@@ -1,0 +1,46 @@
+{
+    "base": "d37edc43514b7d9f875acb969b42d7dbf2fb8ff5",
+    "head": "330cc0f7c5fa53e407a73eb85813487d85ed09dc",
+    "stages": {
+        "ai": "partial",
+        "security": "completed"
+    },
+    "summary": "This change introduces new components and updates existing ones in the marketing and web applications. It includes changes to the SinglePlayerClient, EditTemplateForm, CheckboxField, and DropdownField components in the web application, as well as the EditDocument and Form components in the dashboard application. The changes also include the addition of a new checkbox field and dropdown field component in the signing application.",
+    "findings": [],
+    "errors": [],
+    "context": {
+        "files": 1221,
+        "changed": 41,
+        "references": [
+            "apps/web/src/app/(dashboard)/documents/[id]/edit-document.tsx",
+            "apps/web/src/app/(signing)/sign/[token]/form.tsx",
+            "apps/web/src/components/forms/v2/signup.tsx"
+        ],
+        "omitted": 0,
+        "scanners": [
+            "credentials",
+            "transport"
+        ],
+        "indexed": 1104,
+        "index_omitted": 117,
+        "cache_hits": 0,
+        "budget": 12000,
+        "input_bytes": 9241,
+        "tokens_upper_bound": 9841,
+        "history_count": 0,
+        "retrieval_ms": 259,
+        "changed_sent": 4,
+        "truncated": 2
+    },
+    "versions": {
+        "engine": "3",
+        "index": "3"
+    },
+    "model": "qwen2.5-coder-3b-instruct-q4_k_m",
+    "usage": {
+        "input_tokens": 2757,
+        "output_tokens": 1100,
+        "latency_ms": 23293
+    },
+    "elapsed_ms": 23554
+}

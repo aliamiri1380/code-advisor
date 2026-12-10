@@ -1,0 +1,46 @@
+{
+    "base": "ca00dcdb2f74bed0c4be5bde07f42c0ddfc05a20",
+    "head": "c6dd301595888c7884413af9a20a9de8b99b567e",
+    "stages": {
+        "ai": "partial",
+        "security": "completed"
+    },
+    "summary": "The Git change introduces a new field `name` and `description` to the `NamedApi` record in `NamedApi.java`, which is part of the `config-adapter-api` module. This change is part of the saga-contract shape for APISIX routes and WMS service titles and descriptions.",
+    "findings": [],
+    "errors": [],
+    "context": {
+        "files": 2776,
+        "changed": 21,
+        "references": [
+            "config-adapter/config-adapter-apisix/src/main/java/de/civitascore/configadapter/apisix/ApisixSagaHandler.java",
+            "portal-backend/src/main/java/de/civitascore/portal/modelregistry/ModelRegistryGateway.java",
+            "config-adapter/README.md"
+        ],
+        "omitted": 0,
+        "scanners": [
+            "credentials",
+            "transport"
+        ],
+        "indexed": 2769,
+        "index_omitted": 7,
+        "cache_hits": 0,
+        "budget": 12000,
+        "input_bytes": 9266,
+        "tokens_upper_bound": 9866,
+        "history_count": 0,
+        "retrieval_ms": 1099,
+        "changed_sent": 3,
+        "truncated": 2
+    },
+    "versions": {
+        "engine": "3",
+        "index": "3"
+    },
+    "model": "qwen2.5-coder-3b-instruct-q4_k_m",
+    "usage": {
+        "input_tokens": 2552,
+        "output_tokens": 524,
+        "latency_ms": 15385
+    },
+    "elapsed_ms": 16489
+}

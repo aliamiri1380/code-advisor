@@ -1,0 +1,15 @@
+.env
+.env.*
+.git
+.phpunit.cache
+.DS_Store
+/vendor
+/node_modules
+/public/build
+/public/hot
+/database/*.sqlite*
+/bootstrap/cache/*.php
+/storage
+/benchmarks
+/docs
+/tests

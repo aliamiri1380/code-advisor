@@ -1,0 +1,95 @@
+<?php
+
+namespace Tests\Feature;
+
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\Support\GitFixture;
+use Tests\TestCase;
+
+final class WorkspaceTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_workspace_is_tenant_scoped(): void
+    {
+        [$organization, $repository] = $this->createRepository();
+        $this->postJson('/api/session/logout')->assertOk();
+        $this->register('other@example.test');
+        $this->getJson('/api/organizations')->assertExactJson([]);
+        $this->getJson("/api/organizations/$organization/repositories/$repository")->assertNotFound();
+        $this->patchJson("/api/organizations/$organization/settings", ['dashboard' => false])->assertNotFound();
+    }
+
+    public function test_review_results_and_issue_lifecycle_are_persistent(): void
+    {
+        [$organization, $repository, $team] = $this->createRepository();
+        $url = "/api/organizations/$organization/repositories/$repository";
+        $this->patchJson("/api/organizations/$organization/settings", ['automatic_security' => false])->assertOk();
+        $this->patchJson("/api/organizations/$organization/teams/$team/settings", ['review_depth' => 'deep'])->assertOk();
+        $this->patchJson("$url/settings", ['automatic_security' => true])->assertOk();
+        $this->getJson($url)
+            ->assertJsonPath('policy.values.automatic_security', true)
+            ->assertJsonPath('policy.sources.automatic_security', 'repository')
+            ->assertJsonPath('policy.values.review_depth', 'deep');
+
+        $git = GitFixture::create();
+        try {
+            $this->artisan('codeadvisor:attach', ['repository' => $repository, 'path' => $git])->assertSuccessful();
+            for ($review = 0; $review < 2; $review++) {
+                $this->postJson("$url/runs", ['ai' => false, 'security' => true])->assertAccepted();
+            }
+            $detail = $this->getJson($url)->assertOk()
+                ->assertJsonCount(2, 'runs')
+                ->assertJsonPath('runs.0.status', 'completed')
+                ->assertJsonPath('runs.0.result.findings.0.rule', 'gitlab-token')
+                ->assertJsonPath('runs.0.result.findings.0.classification', 'known')
+                ->assertJsonPath('metrics.total', 1);
+            $issue = $detail->json('issues.0.id');
+            $this->patchJson("$url/issues/$issue", ['action' => 'acknowledge'])->assertOk();
+            $this->patchJson("$url/issues/$issue", ['action' => 'accepted_risk', 'reason' => 'Approved fixture exception'])->assertOk();
+            $this->getJson($url)->assertOk()
+                ->assertJsonPath('issues.0.status', 'accepted_risk')
+                ->assertJsonPath('issues.0.acknowledged', true);
+            $this->assertDatabaseCount('issue_observations', 2);
+            $this->assertDatabaseCount('issue_events', 3);
+        } finally {
+            GitFixture::remove($git);
+        }
+    }
+
+    public function test_disabled_dashboard_delivery_preserves_private_issue_memory(): void
+    {
+        [$organization, $repository] = $this->createRepository();
+        $url = "/api/organizations/$organization/repositories/$repository";
+        $this->patchJson("$url/settings", ['dashboard' => false])->assertOk();
+        $git = GitFixture::create();
+        try {
+            $this->artisan('codeadvisor:attach', ['repository' => $repository, 'path' => $git])->assertSuccessful();
+            $this->postJson("$url/runs", ['ai' => false, 'security' => true])->assertAccepted();
+            $this->getJson($url)->assertJsonCount(0, 'runs')->assertJsonCount(0, 'issues');
+            $this->assertDatabaseCount('issues', 1);
+            $this->assertDatabaseHas('review_runs', ['repository_id' => $repository, 'dashboard_visible' => false]);
+        } finally {
+            GitFixture::remove($git);
+        }
+    }
+
+    private function createRepository(): array
+    {
+        $this->register('owner@example.test');
+        $organization = $this->postJson('/api/organizations', ['name' => 'Example'])->assertCreated()->json('id');
+        $team = $this->postJson("/api/organizations/$organization/teams", ['name' => 'Backend'])->assertCreated()->json('id');
+        $repository = $this->postJson("/api/organizations/$organization/repositories", [
+            'name' => 'Checkout', 'target' => 'main', 'team_id' => $team,
+        ])->assertCreated()->json('id');
+
+        return [$organization, $repository, $team];
+    }
+
+    private function register(string $email): void
+    {
+        $this->postJson('/api/session/register', [
+            'name' => 'Example User', 'email' => $email, 'password' => 'test-password-long-enough',
+        ])->assertCreated();
+    }
+}

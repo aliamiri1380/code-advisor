@@ -1,0 +1,14 @@
+[
+  {
+    "path": ".github/actions/cr-finding-gate/action.yml",
+    "title": "Completed reviews were missing for waived merge heads",
+    "description": "Of 21 waived merges, five had a review only on an earlier commit. The repository recorded no review for the other sixteen.",
+    "reference": "Smatchet December 5 review postmortem, PR #2630"
+  },
+  {
+    "path": "agent-layer/agents/scripts/core/merge-gates.sh",
+    "title": "Review quota pause counted changes from earlier reviewed commits",
+    "description": "The merge gate classified the whole change during a review quota pause. A documentation-only change after the last reviewed commit still left the review blocked.",
+    "reference": "Smatchet August 18 process report, observed in PR #2070"
+  }
+]

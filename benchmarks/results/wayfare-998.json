@@ -1,0 +1,46 @@
+{
+    "base": "e6e9484dcc32e8f6c7ca399e55fc93f5a5593a75",
+    "head": "d828cd4cdd5616a7adef010bd8853e6062d0bb3a",
+    "stages": {
+        "ai": "completed",
+        "security": "completed"
+    },
+    "summary": "The change introduces new test cases for parsing different formats of CodeRabbit's actionable comments and adds documentation for these new cases.",
+    "findings": [],
+    "errors": [],
+    "context": {
+        "files": 911,
+        "changed": 3,
+        "references": [
+            ".github/workflows/malware-scan.yml",
+            "docs/workflow-permissions.md",
+            ".github/workflows/auto-merge.yml"
+        ],
+        "omitted": 0,
+        "scanners": [
+            "credentials",
+            "transport"
+        ],
+        "indexed": 796,
+        "index_omitted": 115,
+        "cache_hits": 0,
+        "budget": 12000,
+        "input_bytes": 8918,
+        "tokens_upper_bound": 9518,
+        "history_count": 0,
+        "retrieval_ms": 537,
+        "changed_sent": 3,
+        "truncated": 0
+    },
+    "versions": {
+        "engine": "3",
+        "index": "3"
+    },
+    "model": "qwen2.5-coder-3b-instruct-q4_k_m",
+    "usage": {
+        "input_tokens": 2689,
+        "output_tokens": 429,
+        "latency_ms": 13958
+    },
+    "elapsed_ms": 14498
+}

@@ -1,0 +1,35 @@
+{
+  "id": "civitas-core-903",
+  "forge": "gitlab",
+  "origin": "https://gitlab.com",
+  "repository": "civitas-connect/civitas-core/civitas-core-v2/civitas-core-platform",
+  "change": 903,
+  "version": 2070954204,
+  "review": 3943273257,
+  "reviewer": "group_78954426_bot_a44220a8ac151a6e10a656d320db963b",
+  "notes": [
+    3943273257
+  ],
+  "split": "development",
+  "base": "ca00dcdb2f74bed0c4be5bde07f42c0ddfc05a20",
+  "start": "b2b341fd47cc3b6c359f46ee2ae87fa6957a297e",
+  "head": "c6dd301595888c7884413af9a20a9de8b99b567e",
+  "history_cutoff": "2026-10-02T07:30:01.912Z",
+  "patch_sha256": "379344ae8926bb61af7f747103b57fc29fc664498446483f8f14ad02875114a3",
+  "git_url": "https://gitlab.com/civitas-connect/civitas-core/civitas-core-v2/civitas-core-platform.git",
+  "review_url": "https://gitlab.com/civitas-connect/civitas-core/civitas-core-v2/civitas-core-platform/-/merge_requests/903#note_3943273257",
+  "findings": [
+    {
+      "id": "3943273257",
+      "kind": "inline",
+      "url": "https://gitlab.com/civitas-connect/civitas-core/civitas-core-v2/civitas-core-platform/-/merge_requests/903#note_3943273257",
+      "path": "config-adapter/config-adapter-geoserver/src/main/java/de/civitascore/configadapter/geoserver/GeoServerSagaHandler.java",
+      "side": "head",
+      "line": 1321,
+      "text": "**A malformed `namedApis` entry now fails every workspace step.**\n\n`owsNamedApi` calls `mapList` and `stringValue`. Both throw `IllegalArgumentException` when `namedApis` has the wrong shape or when `standard`, `name`, or `description` is not a string. `createWorkspace` evaluates `resolveServiceTitle` and `resolveServiceAbstract` before it calls `enableWorkspaceWmsService`. The exception therefore escapes the best-effort WMS block. It fails `CREATE_WORKSPACE`, `PROVISION_WORKSPACE`, and `UPDATE_WORKSPACE`, and the orchestrator starts compensation. The README says a WMS settings failure \"is logged, not fatal\". This shape is unlikely while the portal is the only producer. If WMS metadata must stay non-fatal, resolve the title and abstract inside a guarded block and fall back to `datasetName` or the workspace name."
+    }
+  ],
+  "files": 21,
+  "insertions": 716,
+  "deletions": 198
+}

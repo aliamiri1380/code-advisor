@@ -1,0 +1,593 @@
+<?php
+
+namespace Tests\Unit;
+
+use CodeAdvisor\Review\AiReviewer;
+use CodeAdvisor\Review\ContextBuilder;
+use CodeAdvisor\Review\GitRepository;
+use CodeAdvisor\Review\IndexStore;
+use CodeAdvisor\Review\ReviewEngine;
+use CodeAdvisor\Review\WorktreeSnapshot;
+use PDO;
+use PHPUnit\Framework\TestCase;
+use RuntimeException;
+use Tests\Support\GitFixture;
+
+final class ReviewEngineTest extends TestCase
+{
+    private string $repository;
+
+    protected function setUp(): void
+    {
+        $this->repository = GitFixture::create();
+    }
+
+    protected function tearDown(): void
+    {
+        GitFixture::remove($this->repository);
+    }
+
+    public function test_review_uses_committed_cross_file_context_and_redacts_secrets(): void
+    {
+        self::assertTrue(class_exists(ReviewEngine::class), 'The shared review engine is available');
+        file_put_contents($this->repository.'/receipt.php', "<?php /* DIRTY CHECKOUT */\n");
+        $provider = new class implements AiReviewer
+        {
+            public array $input;
+
+            public function review(array $context): array
+            {
+                $this->input = $context;
+
+                return ['summary' => 'The receipt would show an incorrect total.', 'findings' => [[
+                    'title' => 'The receipt total is always zero',
+                    'description' => 'Use the calculated total when the receipt prints the amount.',
+                    'severity' => 'high', 'path' => 'Checkout.php', 'line' => 2, 'evidence' => 'return 0;',
+                ], [
+                    'title' => 'Unverified finding', 'description' => 'Impossible location',
+                    'severity' => 'high', 'path' => 'Checkout.php', 'line' => 400, 'evidence' => 'imaginary',
+                ]]];
+            }
+        };
+
+        $result = (new ReviewEngine($provider))->review(new GitRepository($this->repository), 'main', security: true);
+
+        self::assertSame(GitFixture::git($this->repository, 'rev-parse', 'main'), $result['base']);
+        $context = json_encode($provider->input, JSON_THROW_ON_ERROR);
+        self::assertStringContainsString('receipt.php', $context);
+        self::assertStringContainsString('Receipt must include the full total', $context);
+        self::assertStringNotContainsString('DIRTY CHECKOUT', $context);
+        self::assertStringNotContainsString(GitFixture::FAKE_SECRET, $context);
+        self::assertSame(['ai', 'security'], array_column($result['findings'], 'source'));
+        self::assertStringNotContainsString(GitFixture::FAKE_SECRET, json_encode($result, JSON_THROW_ON_ERROR));
+    }
+
+    public function test_security_only_is_a_real_scan(): void
+    {
+        self::assertTrue(class_exists(ReviewEngine::class), 'The shared review engine is available');
+        $result = (new ReviewEngine())->review(new GitRepository($this->repository), 'main', ai: false, security: true);
+
+        self::assertSame('skipped', $result['stages']['ai']);
+        self::assertSame('completed', $result['stages']['security']);
+        self::assertSame('example.env', $result['findings'][0]['path']);
+        self::assertSame(1, $result['findings'][0]['line']);
+        self::assertSame('gitlab-token', $result['findings'][0]['rule']);
+    }
+
+    public function test_review_uses_committed_attributes_for_diffs_and_references(): void
+    {
+        file_put_contents($this->repository.'/.gitattributes', "example.env -diff\nreceipt.php -diff\n");
+        GitFixture::git($this->repository, 'add', '.gitattributes');
+
+        $git = new GitRepository($this->repository);
+        $result = (new ReviewEngine())->review($git, 'main', ai: false, security: true);
+
+        self::assertSame('completed', $result['stages']['security']);
+        self::assertSame(['example.env'], array_column($result['findings'], 'path'));
+        self::assertContains('receipt.php', $git->referencePaths($result['head'], ['Checkout']));
+    }
+
+    public function test_patch_keeps_a_removed_file_separate_from_new_files_at_that_path(): void
+    {
+        file_put_contents($this->repository.'/module[1]', "Standalone module\n");
+        GitFixture::git($this->repository, 'add', '.');
+        GitFixture::git($this->repository, 'commit', '-qm', 'Add a standalone module');
+        GitFixture::git($this->repository, 'rm', 'module[1]');
+        mkdir($this->repository.'/module[1]');
+        file_put_contents($this->repository.'/module[1]/index.php', "<?php return 'Nested module';\n");
+        GitFixture::git($this->repository, 'add', '.');
+        GitFixture::git($this->repository, 'commit', '-qm', 'Move the module into a directory');
+        $git = new GitRepository($this->repository);
+        $base = $git->commit('HEAD^');
+        $head = $git->commit('HEAD');
+
+        $removed = $git->patch($base, $head, 'module[1]');
+        self::assertStringContainsString('-Standalone module', $removed);
+        self::assertStringNotContainsString('Nested module', $removed);
+        self::assertStringContainsString("+<?php return 'Nested module';", $git->patch($base, $head, 'module[1]/index.php'));
+    }
+
+    public function test_review_from_a_subdirectory_keeps_repository_wide_scope(): void
+    {
+        mkdir($this->repository.'/nested');
+        $result = (new ReviewEngine())->review(
+            new GitRepository($this->repository.'/nested'), 'main', ai: false, security: true,
+        );
+
+        self::assertSame(['example.env'], array_column($result['findings'], 'path'));
+    }
+
+    public function test_exact_tree_index_reuses_blobs_and_ranks_related_history_within_the_budget(): void
+    {
+        $git = new GitRepository($this->repository);
+        $store = new IndexStore(new PDO('sqlite::memory:'), 'fixture');
+        $store->initialize();
+        $provider = new class implements AiReviewer
+        {
+            public array $input;
+
+            public function review(array $context): array
+            {
+                $this->input = $context;
+
+                return ['summary' => 'Checked receipt totals.', 'findings' => []];
+            }
+        };
+        $engine = new ReviewEngine($provider, $store);
+        $history = [
+            ['path' => 'Checkout.php', 'title' => 'Total calculation', 'acknowledged' => true, 'status' => 'accepted risk', 'decision' => 'Known in checkout'],
+            ['path' => 'receipt.php', 'title' => 'GitLab discussion', 'status' => 'thread resolved', 'description' => 'Receipts use the full total.'],
+        ];
+        $first = $engine->review($git, 'main', contextBudget: 2000, history: $history);
+        file_put_contents($this->repository.'/Checkout.php', "<?php\nclass Checkout { public function total(): int { return 1; } }\n");
+        GitFixture::git($this->repository, 'commit', '-qam', 'Change only the checkout blob');
+        $second = $engine->review($git, 'main', contextBudget: 2000, history: $history);
+
+        self::assertContains('receipt.php', $second['context']['references']);
+        self::assertGreaterThan($first['context']['cache_hits'], $second['context']['cache_hits']);
+        self::assertLessThanOrEqual(2000, $second['context']['tokens_upper_bound']);
+        self::assertStringContainsString('Known in checkout', json_encode($provider->input['history']));
+        self::assertStringContainsString('GitLab discussion', json_encode($provider->input['history']));
+    }
+
+    public function test_worktree_snapshot_keeps_head_and_the_staging_area_intact(): void
+    {
+        $git = new GitRepository($this->repository);
+        $head = $git->commit('HEAD');
+        file_put_contents($this->repository.'/.gitignore', "ignore.env\n");
+        file_put_contents($this->repository.'/ignore.env', GitFixture::FAKE_SECRET);
+        file_put_contents($this->repository.'/local.env', GitFixture::FAKE_SECRET);
+        unlink($this->repository.'/example.env');
+        $status = GitFixture::git($this->repository, 'status', '--porcelain');
+        $snapshot = new WorktreeSnapshot($git);
+        $result = (new ReviewEngine())->review($snapshot->git, $git->commit('main'), $snapshot->commit, ai: false, security: true);
+
+        self::assertSame(['local.env'], array_column($result['findings'], 'path'));
+        self::assertSame($head, $git->commit('HEAD'));
+        self::assertSame($status, GitFixture::git($this->repository, 'status', '--porcelain'));
+    }
+
+    public function test_large_diff_reviews_late_hunks_with_their_unchanged_repository_contract(): void
+    {
+        mkdir($this->repository.'/contracts');
+        $contract = "<?php\n".str_repeat("// Unrelated documentation about totals.\n", 50)
+            ."// calculateSettlementDeadline must return at least one business day.\n";
+        file_put_contents($this->repository.'/contracts/CalendarContract.php', $contract);
+        GitFixture::git($this->repository, 'add', 'contracts');
+        GitFixture::git($this->repository, 'commit', '-qm', 'Add an unchanged contract');
+        $prefix = "<?php\n".str_repeat("// Add a separate display rule for the administrative receipt.\n", 270);
+        file_put_contents($this->repository.'/receipt.php', $prefix."function calculateSettlementDeadline() { return 0; }\n");
+        file_put_contents($this->repository.'/z.php', "<?php echo 'last changed file';\n");
+        GitFixture::git($this->repository, 'add', '.');
+        GitFixture::git($this->repository, 'commit', '-qm', 'Replace the receipt with a large change');
+        $reviewer = new class implements AiReviewer
+        {
+            public array $requests = [];
+
+            public function review(array $context): array
+            {
+                $this->requests[] = $context;
+                $diff = implode("\n", array_column($context['changed'], 'diff'));
+                $references = implode("\n", array_column($context['references'], 'text'));
+                $findings = str_contains($diff, 'return 0;') && str_contains($references, 'at least one business day') ? [[
+                    'path' => 'receipt.php', 'line' => 272, 'evidence' => 'return 0;', 'severity' => 'high',
+                    'title' => 'Settlement is immediate', 'description' => 'The unchanged calendar contract requires at least one business day.',
+                ]] : [];
+
+                return ['summary' => 'Checked receipts.', 'findings' => $findings, 'usage' => ['input_tokens' => 14, 'output_tokens' => 3]];
+            }
+        };
+
+        $result = (new ReviewEngine($reviewer))->review(new GitRepository($this->repository), 'HEAD^', security: true, contextBudget: 6000);
+
+        self::assertSame('completed', $result['stages']['ai']);
+        self::assertSame('completed', $result['stages']['security']);
+        self::assertSame(2, $result['context']['changed_reviewed']);
+        self::assertSame(0, $result['context']['truncated']);
+        self::assertGreaterThan(1, $result['context']['reviewed_batches']);
+        self::assertSame(['receipt.php'], array_column($result['findings'], 'path'));
+        self::assertSame(272, $result['findings'][0]['line']);
+        self::assertSame('verify', $reviewer->requests[array_key_last($reviewer->requests)]['review_pass']);
+        self::assertSame(count($reviewer->requests) * 14, $result['usage']['input_tokens']);
+        foreach ($reviewer->requests as $request) {
+            self::assertLessThanOrEqual(6000, ContextBuilder::bytes($request) + ReviewEngine::PROMPT_OVERHEAD);
+        }
+    }
+
+    public function test_failed_batch_does_not_count_as_reviewed_and_unconfirmed_findings_are_not_recorded(): void
+    {
+        $file = "<?php\n".str_repeat("// Separate display rule for the administrative receipt.\n", 120);
+        file_put_contents($this->repository.'/z.php', $file);
+        GitFixture::git($this->repository, 'add', '.');
+        GitFixture::git($this->repository, 'commit', '-qm', 'Add a large file');
+        $reviewer = new class implements AiReviewer
+        {
+            public int $verificationCalls = 0;
+
+            public function review(array $context): array
+            {
+                if (($context['review_pass'] ?? null) === 'verify') {
+                    $this->verificationCalls++;
+
+                    return ['summary' => 'Rejected.', 'findings' => []];
+                }
+                $paths = array_column($context['changed'], 'path');
+                if (in_array('Checkout.php', $paths, true)) {
+                    $findings = [[
+                        'path' => 'Checkout.php', 'line' => 2, 'evidence' => 'return 0;', 'severity' => 'medium',
+                        'title' => 'An unconfirmed candidate', 'description' => 'Requires independent checking.',
+                    ]];
+
+                    return ['summary' => 'A partial result.', 'findings' => $findings];
+                }
+
+                throw new RuntimeException('Fixture provider unavailable.');
+            }
+        };
+
+        $result = (new ReviewEngine($reviewer))->review(new GitRepository($this->repository), 'main', contextBudget: 6000);
+
+        self::assertSame('partial', $result['stages']['ai']);
+        self::assertSame(2, $result['context']['changed_reviewed']);
+        self::assertLessThan($result['context']['change_batches'], $result['context']['reviewed_batches']);
+        self::assertSame(1, $reviewer->verificationCalls);
+        self::assertSame([], $result['findings']);
+    }
+
+    public function test_verification_cannot_replace_a_candidate_with_another_claim_on_the_same_line(): void
+    {
+        $reviewer = new class implements AiReviewer
+        {
+            public function review(array $context): array
+            {
+                $candidate = [
+                    'path' => 'Checkout.php', 'line' => 2, 'evidence' => 'return 0;', 'severity' => 'medium',
+                    'title' => 'Receipts show zero', 'description' => 'The receipt uses this method to print the total.',
+                ];
+                $findings = $context['review_pass'] === 'discover' ? [$candidate] : [array_replace($candidate, [
+                    'description' => 'This method also deletes the receipt.',
+                ]), $candidate];
+
+                return ['summary' => 'Checked receipts.', 'findings' => $findings];
+            }
+        };
+
+        $result = (new ReviewEngine($reviewer))->review(new GitRepository($this->repository), 'main');
+
+        self::assertSame(['The receipt uses this method to print the total.'], array_column($result['findings'], 'description'));
+        self::assertSame(0, $result['context']['verification_pending']);
+    }
+
+    public function test_model_can_follow_a_pinned_range_and_symbol_and_keep_cited_notes_for_verification(): void
+    {
+        file_put_contents($this->repository.'/guide.txt', str_repeat("Unrelated line.\n", 60)."The minimum is defined by ReceiptFloor.\n");
+        file_put_contents($this->repository.'/values.php', "<?php\n".str_repeat("// Unrelated line.\n", 60)."const ReceiptFloor = 1;\n");
+        GitFixture::git($this->repository, 'add', '.');
+        GitFixture::git($this->repository, 'commit', '-qm', 'Add existing receipt requirements');
+        file_put_contents($this->repository.'/receipt.php', "<?php\nreturn 0;\n");
+        GitFixture::git($this->repository, 'commit', '-qam', 'Change receipt value');
+        file_put_contents($this->repository.'/guide.txt', "DIRTY WORKTREE\n");
+        $reviewer = new class implements AiReviewer {
+            public array $inputs = [];
+
+            public function review(array $context): array
+            {
+                $this->inputs[] = $context;
+                $response = ['summary' => 'Checked receipts.', 'findings' => [], 'usage' => ['input_tokens' => 10]];
+                return match (count($this->inputs)) {
+                    1 => $response + ['context_request' => ['path' => 'guide.txt', 'start_line' => 61, 'end_line' => 61]],
+                    2 => $response + ['context_request' => ['symbol' => 'ReceiptFloor'], 'notes' => [
+                        ['path' => 'guide.txt', 'line' => 61, 'evidence' => 'defined by ReceiptFloor', 'note' => 'Follow the minimum.'],
+                        ['path' => 'guide.txt', 'line' => 99, 'evidence' => 'never shown', 'note' => 'Unfounded.'],
+                    ]],
+                    3 => array_replace($response, ['findings' => [[
+                        'path' => 'receipt.php', 'line' => 2, 'evidence' => 'return 0;', 'title' => 'Receipt is below minimum',
+                        'description' => 'The returned value is below the required minimum of one.', 'severity' => 'medium',
+                    ]]]),
+                    4 => $response + ['context_request' => ['path' => 'values.php', 'start_line' => 62, 'end_line' => 62]],
+                    default => array_replace($response, ['findings' => $context['candidates']]),
+                };
+            }
+        };
+
+        $result = (new ReviewEngine($reviewer))->review(new GitRepository($this->repository), 'HEAD^', contextBudget: 6000);
+
+        self::assertCount(5, $reviewer->inputs);
+        self::assertContains(['path' => 'guide.txt', 'start_line' => 61, 'text' => 'The minimum is defined by ReceiptFloor.'], $reviewer->inputs[1]['references']);
+        self::assertStringContainsString('const ReceiptFloor = 1;', implode("\n", array_column($reviewer->inputs[2]['references'], 'text')));
+        self::assertSame(['Follow the minimum.'], array_column($reviewer->inputs[2]['evidence_notes'], 'note'));
+        self::assertSame($reviewer->inputs[2]['evidence_notes'], $reviewer->inputs[3]['evidence_notes']);
+        self::assertContains(['path' => 'values.php', 'start_line' => 62, 'text' => 'const ReceiptFloor = 1;'], $reviewer->inputs[4]['references']);
+        foreach ($reviewer->inputs as $context) {
+            self::assertLessThanOrEqual(6000, ContextBuilder::bytes($context) + ReviewEngine::PROMPT_OVERHEAD);
+            self::assertStringNotContainsString('DIRTY WORKTREE', json_encode($context));
+        }
+        self::assertSame(['Receipt is below minimum'], array_column($result['findings'], 'title'));
+        self::assertSame('completed', $result['stages']['ai']);
+        self::assertSame(3, $result['context']['context_followups']);
+        self::assertSame(0, $result['context']['context_pending']);
+        self::assertSame(50, $result['usage']['input_tokens']);
+    }
+
+    public function test_unavailable_or_repeated_requests_mark_context_incomplete_even_after_full_diff_coverage(): void
+    {
+        foreach (['../outside', 'missing.txt', 'example.env'] as $path) {
+            $reviewer = new class($path) implements AiReviewer {
+                public function __construct(private string $path) {}
+
+                public function review(array $context): array
+                {
+                    TestCase::assertStringNotContainsString(GitFixture::FAKE_SECRET, json_encode($context));
+                    return ['summary' => 'Need more context.', 'findings' => [], 'context_request' => ['path' => $this->path]];
+                }
+            };
+            $result = (new ReviewEngine($reviewer))->review(new GitRepository($this->repository), 'main');
+            self::assertSame('partial', $result['stages']['ai']);
+            self::assertSame(2, $result['context']['changed_reviewed']);
+            self::assertSame(1, $result['context']['context_pending']);
+            self::assertSame($path === 'example.env' ? 3 : 2, $result['context']['ai_requests']);
+            self::assertSame(0, $result['context']['concluded_batches']);
+            self::assertStringContainsString('Context incomplete', $result['errors']['ai']);
+        }
+    }
+
+    public function test_last_lookup_in_discovery_and_verification_requires_a_final_answer_within_the_existing_call_limit(): void
+    {
+        $reviewer = new class implements AiReviewer
+        {
+            public array $calls = ['discover' => 0, 'verify' => 0];
+
+            public function review(array $context): array
+            {
+                $call = ++$this->calls[$context['review_pass']];
+                if ($context['can_request_context']) {
+                    return ['summary' => 'Checking a caller.', 'findings' => [], 'context_request' => [
+                        'path' => $call === 1 ? 'Checkout.php' : 'receipt.php',
+                    ]];
+                }
+                TestCase::assertSame('receipt.php', $context['references'][0]['path']);
+
+                return ['summary' => 'Checked receipt.', 'findings' => $context['candidates'] ?? [[
+                    'path' => 'Checkout.php', 'line' => 2, 'evidence' => 'return 0;', 'severity' => 'medium',
+                    'title' => 'Receipts show zero', 'description' => 'The unchanged receipt prints this total.',
+                ]]];
+            }
+        };
+        $result = (new ReviewEngine($reviewer))->review(new GitRepository($this->repository), 'main');
+
+        self::assertSame(['discover' => 3, 'verify' => 3], $reviewer->calls);
+        self::assertSame('completed', $result['stages']['ai']);
+        self::assertSame(1, $result['context']['concluded_batches']);
+        self::assertSame(['Receipts show zero'], array_column($result['findings'], 'title'));
+    }
+
+    public function test_unavailable_context_does_not_discard_independent_supported_findings_or_count_unchecked_candidates_as_verified(): void
+    {
+        $reviewer = new class implements AiReviewer
+        {
+            public function review(array $context): array
+            {
+                if ($context['can_request_context']) {
+                    return ['summary' => 'Need a contract.', 'findings' => [], 'context_request' => ['path' => 'missing-contract.php']];
+                }
+                $candidate = ['path' => 'Checkout.php', 'line' => 2, 'evidence' => 'return 0;', 'severity' => 'medium',
+                    'title' => 'Receipts show zero', 'description' => 'The unchanged receipt prints this total.'];
+                if ($context['review_pass'] === 'verify') {
+                    return ['summary' => 'Could confirm only the receipt.', 'context_incomplete' => true, 'findings' => [$candidate]];
+                }
+
+                return ['summary' => 'Checked available source.', 'findings' => [$candidate, array_replace($candidate, [
+                    'title' => 'A separate effect needs the contract', 'evidence' => 'total()',
+                ])]];
+            }
+        };
+        $result = (new ReviewEngine($reviewer))->review(new GitRepository($this->repository), 'main');
+
+        self::assertSame(['Receipts show zero'], array_column($result['findings'], 'title'));
+        self::assertSame('partial', $result['stages']['ai']);
+        self::assertSame(1, $result['context']['concluded_batches']);
+        self::assertSame(2, $result['context']['context_pending']);
+        self::assertSame(1, $result['context']['verification_pending']);
+        self::assertStringContainsString('missing-contract.php', $result['errors']['ai']);
+    }
+
+    public function test_report_identifies_an_excerpt_that_cannot_fit_in_the_input_budget(): void
+    {
+        file_put_contents($this->repository.'/contract.txt', str_repeat('x', 7000)."\n");
+        GitFixture::git($this->repository, 'add', 'contract.txt');
+        GitFixture::git($this->repository, 'commit', '-qm', 'Add a contract with one long line');
+        $reviewer = new class implements AiReviewer
+        {
+            public function review(array $context): array
+            {
+                $review = ['summary' => 'Checked receipts.', 'findings' => []];
+
+                return $context['can_request_context']
+                    ? $review + ['context_request' => ['path' => 'contract.txt', 'start_line' => 1, 'end_line' => 1]]
+                    : $review;
+            }
+        };
+
+        $result = (new ReviewEngine($reviewer))->review(new GitRepository($this->repository), 'main', contextBudget: 6000);
+
+        self::assertSame('partial', $result['stages']['ai']);
+        self::assertStringContainsString('contract.txt:1', $result['errors']['ai']);
+        self::assertStringContainsString('per-request input budget', $result['errors']['ai']);
+    }
+
+    public function test_report_includes_the_model_reason_when_no_lookup_was_blocked(): void
+    {
+        $reviewer = new class implements AiReviewer
+        {
+            public function review(array $context): array
+            {
+                return ['summary' => 'Checked receipts.', 'findings' => [], 'context_incomplete' => true,
+                    'missing_evidence' => 'The settlement contract is needed to determine whether zero totals are allowed.'];
+            }
+        };
+
+        $result = (new ReviewEngine($reviewer))->review(new GitRepository($this->repository), 'main');
+
+        self::assertSame('partial', $result['stages']['ai']);
+        self::assertSame(1, $result['context']['concluded_batches']);
+        self::assertStringContainsString('settlement contract is needed to determine whether zero totals are allowed', $result['errors']['ai']);
+        self::assertStringNotContainsString('input budget', $result['errors']['ai']);
+    }
+
+    public function test_deep_pages_an_oversized_requested_range_without_losing_another_request_at_the_call_limit(): void
+    {
+        $lines = array_map(fn ($n) => "Line $n: receipt prices must use the current settlement currency for all purchases.", range(1, 400));
+        file_put_contents($this->repository.'/contract.txt', implode("\n", $lines)."\n");
+        GitFixture::git($this->repository, 'add', 'contract.txt');
+        GitFixture::git($this->repository, 'commit', '-qm', 'Add receipt contract');
+        file_put_contents($this->repository.'/receipt.php', "<?php\nreturn 0;\n");
+        GitFixture::git($this->repository, 'commit', '-qam', 'Change receipt');
+        foreach ([false, true] as $askAgain) {
+            $reviewer = new class($askAgain) implements AiReviewer
+            {
+                public array $pages = [];
+                public function __construct(private bool $askAgain) {}
+
+                public function review(array $context): array
+                {
+                    TestCase::assertLessThanOrEqual(24000, ContextBuilder::bytes($context) + ReviewEngine::PROMPT_OVERHEAD);
+                    $response = ['summary' => 'Checked contract.', 'findings' => []];
+                    if (! isset($context['evidence_notes'])) {
+                        return $response + ['context_request' => ['path' => 'contract.txt', 'start_line' => 1, 'end_line' => 400]];
+                    }
+                    $this->pages[] = $context['references'][0]['text'];
+
+                    return $this->askAgain && count($this->pages) === 1 ? $response + ['context_request' => ['path' => 'Checkout.php']] : $response;
+                }
+            };
+            $result = (new ReviewEngine($reviewer))->review(new GitRepository($this->repository), 'HEAD^', contextBudget: 24000);
+            self::assertSame(implode("\n", $lines), implode("\n", $reviewer->pages));
+            self::assertSame(2, $result['context']['context_followups']);
+            self::assertSame($askAgain ? 'partial' : 'completed', $result['stages']['ai']);
+            self::assertSame((int) $askAgain, $result['context']['context_pending']);
+            if ($askAgain) {
+                self::assertStringContainsString('follow-up limit', $result['errors']['ai']);
+                self::assertStringContainsString('Checkout.php', $result['errors']['ai']);
+            }
+        }
+    }
+
+    public function test_verifier_keeps_a_shared_requested_source_line_once_within_its_input_budget(): void
+    {
+        $tokens = array_map(fn ($n) => "rule$n;", range(1, 18));
+        file_put_contents($this->repository.'/contract.txt', str_repeat('x', 855).' '.implode(' ', $tokens)."\n");
+        GitFixture::git($this->repository, 'add', 'contract.txt');
+        GitFixture::git($this->repository, 'commit', '-qm', 'Add existing receipt contract');
+        file_put_contents($this->repository.'/receipt.php', "<?php\nreturn 0;\n");
+        GitFixture::git($this->repository, 'commit', '-qam', 'Change receipt');
+        $reviewer = new class($tokens) implements AiReviewer
+        {
+            public function __construct(private array $tokens) {}
+
+            public function review(array $context): array
+            {
+                TestCase::assertLessThanOrEqual(12000, ContextBuilder::bytes($context) + ReviewEngine::PROMPT_OVERHEAD);
+                $response = ['summary' => 'Checked rules.', 'findings' => []];
+                if ($context['review_pass'] === 'verify') {
+                    return array_replace($response, ['findings' => $context['candidates']]);
+                }
+                if (! isset($context['evidence_notes'])) {
+                    return $response + ['context_request' => ['path' => 'contract.txt']];
+                }
+
+                return array_replace($response, ['findings' => array_map(fn ($token) => ['path' => 'contract.txt', 'line' => 1,
+                    'evidence' => $token, 'title' => $token, 'description' => 'Required by the receipt.', 'severity' => 'low'], $this->tokens)]);
+            }
+        };
+        $result = (new ReviewEngine($reviewer))->review(new GitRepository($this->repository), 'HEAD^');
+        self::assertSame(0, $result['context']['verification_pending']);
+        self::assertCount(18, $result['findings']);
+    }
+
+    public function test_removed_api_retrieves_unchanged_consumers_and_their_schema(): void
+    {
+        mkdir($this->repository.'/app/Actions/Payment', 0777, true);
+        mkdir($this->repository.'/database/migrations', 0777, true);
+        file_put_contents($this->repository.'/app/Actions/Payment/CreatePaymentAction.php', "<?php\nfinal class CreatePaymentAction {}\n");
+        file_put_contents($this->repository.'/database/migrations/2025_01_create_payments_table.php',
+            "<?php\nSchema::create('payments', fn (\$table) => \$table->decimal('amount', 10, 2));\n");
+        $caller = "<?php\n// Existing input is already validated.\n"
+            .str_repeat("// Unrelated presentation code.\n", 32)."\nreturn new CreatePaymentAction();\n";
+        file_put_contents($this->repository.'/app/PaymentRunner.php', $caller);
+        for ($number = 0; $number < 6; $number++) {
+            file_put_contents($this->repository.'/app/PaymentRunner'.$number.'.php',
+                "<?php\n// CreatePaymentAction is described in documentation.\n".str_repeat("// Unrelated presentation code.\n", 32));
+        }
+        GitFixture::git($this->repository, 'add', '.');
+        GitFixture::git($this->repository, 'commit', '-qm', 'Add existing payment code and schema');
+        GitFixture::git($this->repository, 'rm', 'app/Actions/Payment/CreatePaymentAction.php');
+        GitFixture::git($this->repository, 'commit', '-qm', 'Remove the payment action');
+        $reviewer = new class implements AiReviewer
+        {
+            public array $requests = [];
+
+            public function review(array $context): array
+            {
+                $this->requests[] = $context;
+                $findings = [[
+                    'path' => 'app/PaymentRunner.php', 'line' => 36, 'evidence' => 'new CreatePaymentAction()',
+                    'severity' => 'high', 'title' => 'Removed action is still called', 'description' => 'The payment runner still constructs the deleted class.',
+                ], [
+                    'path' => 'app/PaymentRunner.php', 'line' => 2, 'evidence' => 'Existing input is already validated',
+                    'severity' => 'low', 'title' => 'Off-screen citation', 'description' => 'This line was not shown in the reviewed reference.',
+                ]];
+
+                return ['summary' => 'Checked callers.', 'findings' => $findings];
+            }
+        };
+
+        $result = (new ReviewEngine($reviewer))->review(new GitRepository($this->repository), 'HEAD^', contextBudget: 6000);
+
+        self::assertContains('database/migrations/2025_01_create_payments_table.php', array_column($reviewer->requests[0]['references'], 'path'));
+        self::assertSame('completed', $result['stages']['ai']);
+        self::assertSame(36, $result['findings'][0]['line']);
+        self::assertSame(['Removed action is still called'], array_column($result['findings'], 'title'));
+    }
+
+    public function test_relative_imports_retrieve_a_caller_without_matching_keywords(): void
+    {
+        mkdir($this->repository.'/src');
+        file_put_contents($this->repository.'/src/a.ts', 'export const x = 1;'."\n");
+        file_put_contents($this->repository.'/q.ts', "import './src/a';\n");
+        GitFixture::git($this->repository, 'add', 'src/a.ts', 'q.ts');
+        GitFixture::git($this->repository, 'commit', '-qm', 'Add a caller and its module');
+        file_put_contents($this->repository.'/src/a.ts', 'export const x = 2;'."\n");
+        GitFixture::git($this->repository, 'commit', '-qam', 'Change the module');
+        $reviewer = new class implements AiReviewer
+        {
+            public function review(array $context): array
+            {
+                return ['summary' => 'Reviewed the module change.', 'findings' => []];
+            }
+        };
+
+        $result = (new ReviewEngine($reviewer))->review(new GitRepository($this->repository), 'HEAD^');
+
+        self::assertContains('q.ts', $result['context']['references']);
+    }
+}

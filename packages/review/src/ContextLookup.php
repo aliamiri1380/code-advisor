@@ -1,0 +1,215 @@
+<?php
+
+namespace CodeAdvisor\Review;
+
+final class ContextLookup
+{
+    public function __construct(
+        private readonly GitRepository $git,
+        private readonly string $head,
+        private readonly array $files,
+        private readonly int $limit,
+    ) {}
+
+    /** Read from regular blobs in the pinned tree. A wide explicit range can span several calls. */
+    public function followUp(array $context, array $request, mixed $notes, ?array &$remaining, ?string &$failure): ?array
+    {
+        $remaining = null;
+        $failure = 'could not be read as text from the pinned source';
+        $path = $request['path'] ?? null;
+        $symbol = $request['symbol'] ?? null;
+        $start = $request['start_line'] ?? null;
+        $end = $request['end_line'] ?? null;
+        if (($path === null && $symbol === null) || ($path !== null && (! is_string($path) || ! ContextBuilder::usablePath($path)))
+            || ($symbol !== null && (! is_string($symbol) || ! preg_match('/\A[A-Za-z_$][A-Za-z0-9_$.:\\\\]{0,127}\z/', $symbol)))
+            || ($start !== null && (! is_int($start) || $start < 1 || $path === null || $symbol !== null))
+            || ($end !== null && (! is_int($end) || $start === null || $end < $start))) {
+            $failure = 'was not a valid lookup';
+
+            return null;
+        }
+        if ($path !== null && ! isset($this->files[$path])) {
+            $failure = 'was not found in the pinned source';
+
+            return null;
+        }
+
+        $next = $this->compact($context, self::notes($context, $notes));
+        $available = $this->limit - ContextBuilder::bytes($next);
+        $paths = $path !== null ? [$path] : $this->git->referencePaths($this->head, [$symbol]);
+        $fallback = null;
+        $reads = 0;
+        foreach ($paths as $candidate) {
+            $file = $this->files[$candidate] ?? null;
+            if (! $file || $file['bytes'] > ReviewEngine::MAX_AI_FILE_BYTES) {
+                continue;
+            }
+            if (++$reads > 8) {
+                break;
+            }
+            $text = $this->git->blob($this->head, $candidate);
+            if ($text === '' || ! mb_check_encoding($text, 'UTF-8') || str_contains($text, "\0") || str_contains($text, 'PRIVATE KEY-----')) {
+                continue;
+            }
+            $lines = explode("\n", SecretScanner::redact($text));
+            if (end($lines) === '') {
+                array_pop($lines);
+            }
+            $first = $start ?? 1;
+            $definition = false;
+            if ($symbol !== null) {
+                $token = '(?<![\w$])'.preg_quote($symbol, '~').'(?![\w$])';
+                $match = null;
+                foreach ($lines as $offset => $line) {
+                    if (! preg_match('~'.$token.'~', $line)) {
+                        continue;
+                    }
+                    $match ??= $offset + 1;
+                    if (preg_match('~\b(?:function|fn|def|class|trait|interface|enum|struct|type|const|var|let)\s+'.$token.'~', $line)) {
+                        $match = $offset + 1;
+                        $definition = true;
+                        break;
+                    }
+                }
+                if ($match === null) {
+                    continue;
+                }
+                $first = $match;
+            }
+            $last = min($end ?? ($first + 79), count($lines));
+            if ($first > $last) {
+                $failure = 'starts beyond the end of the file';
+
+                continue;
+            }
+            $entry = ['path' => $candidate, 'start_line' => $first, 'text' => ''];
+            $left = $available - ContextBuilder::bytes($entry) - 1;
+            $rows = [];
+            for ($line = $first; $line <= $last && count($rows) < 500; $line++) {
+                $cost = ContextBuilder::bytes([$lines[$line - 1]]) - 4 + ($rows ? 2 : 0);
+                if ($cost > $left) {
+                    break;
+                }
+                $rows[] = $lines[$line - 1];
+                $left -= $cost;
+            }
+            $entry['text'] = implode("\n", $rows);
+            if (trim($entry['text']) === '') {
+                if ($line <= $last && count($rows) < 500) {
+                    $failure = 'did not fit within the per-request input budget';
+                }
+                continue;
+            }
+            $fallback ??= $entry;
+            if ($path !== null || $definition) {
+                $fallback = $entry;
+                if ($end !== null && $line <= $last) {
+                    $remaining = ['path' => $candidate, 'start_line' => $line, 'end_line' => $last];
+                }
+                break;
+            }
+        }
+        if ($fallback === null) {
+            return null;
+        }
+        if (count($next['references']) >= 40) {
+            $failure = 'would exceed the per-request reference limit';
+
+            return null;
+        }
+        array_unshift($next['references'], $fallback);
+
+        return $this->fill($next, $context['references'], $context['history']);
+    }
+
+    public function forVerification(array $context, array $discovery): array
+    {
+        $next = $this->compact($context, $discovery['evidence_notes'], $discovery['references']);
+
+        return $this->fill($next, [...$discovery['references'], ...$context['references']], $context['history']);
+    }
+
+    public function finishWithAvailable(array $context, mixed $notes, string $reason): array
+    {
+        $context['can_request_context'] = false;
+        $context['unavailable_context'] = ReviewText::clean($reason, 200);
+        $next = $this->compact($context, self::notes($context, $notes));
+
+        return $this->fill($next, $context['references'], $context['history']);
+    }
+
+    public static function notes(array $context, mixed $proposed): array
+    {
+        $notes = [];
+        if (is_array($proposed) && $proposed !== []) {
+            $source = ContextBuilder::sourceLines($context);
+            foreach (array_slice($proposed, 0, 4) as $item) {
+                if (! is_array($item) || ! is_string($path = $item['path'] ?? null) || ! is_int($line = $item['line'] ?? null)) {
+                    continue;
+                }
+                $evidence = ReviewText::clean($item['evidence'] ?? null, 200);
+                $note = ReviewText::clean($item['note'] ?? null, 200);
+                if ($note !== '' && $evidence !== '' && str_contains($source[$path][$line] ?? '', $evidence)) {
+                    $notes[] = compact('path', 'line', 'evidence', 'note');
+                }
+            }
+        }
+
+        return array_slice(array_values(array_unique([...$notes, ...($context['evidence_notes'] ?? [])], SORT_REGULAR)), 0, 4);
+    }
+
+    /** Keep the diff, policy and off-diff candidate citations before allocating space for a requested read. */
+    private function compact(array $context, array $notes, array $discoveryReferences = []): array
+    {
+        $previous = [...$context['references'], ...$discoveryReferences];
+        $context['references'] = $context['history'] = $context['evidence_notes'] = [];
+        $visible = ContextBuilder::sourceLines($context);
+        foreach ($context['candidates'] ?? [] as $finding) {
+            $path = $finding['path'];
+            $line = $finding['line'];
+            if (isset($visible[$path][$line])) {
+                continue;
+            }
+            foreach ($previous as $ref) {
+                if ($ref['path'] !== $path) {
+                    continue;
+                }
+                $row = explode("\n", $ref['text'])[$line - $ref['start_line']] ?? null;
+                if ($row !== null && str_contains($row, $finding['evidence'])) {
+                    $context['references'][] = ['path' => $path, 'start_line' => $line, 'text' => $row];
+                    $visible[$path][$line] = $row;
+                    break;
+                }
+            }
+        }
+        $space = min((int) ($this->limit * .15), $this->limit - ContextBuilder::bytes($context));
+        foreach ($notes as $note) {
+            $bytes = ContextBuilder::bytes($note) + 1;
+            if ($bytes <= $space) {
+                $context['evidence_notes'][] = $note;
+                $space -= $bytes;
+            }
+        }
+
+        return $context;
+    }
+
+    private function fill(array $context, array $references, array $history): array
+    {
+        $space = $this->limit - ContextBuilder::bytes($context);
+        foreach (['references' => $references, 'history' => $history] as $field => $entries) {
+            foreach ($entries as $entry) {
+                if ($field === 'references' && count($context[$field]) >= 40) {
+                    break;
+                }
+                $bytes = ContextBuilder::bytes($entry) + 1;
+                if ($bytes <= $space && ! in_array($entry, $context[$field], true)) {
+                    $context[$field][] = $entry;
+                    $space -= $bytes;
+                }
+            }
+        }
+
+        return $context;
+    }
+}

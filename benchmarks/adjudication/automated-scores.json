@@ -1,0 +1,251 @@
+{
+  "all": {
+    "codeadvisor": {
+      "findings": 0,
+      "reference_issues": 63,
+      "distinct_issues_detected": 0,
+      "actionable_precision": null,
+      "recall": 0.0,
+      "duplicate_findings": 0,
+      "non_actionable_findings": 0,
+      "issues_with_unchanged_evidence": 0,
+      "detected_by_severity": {
+        "critical": 0,
+        "high": 0,
+        "medium": 0,
+        "low": 0
+      },
+      "high_severity_misses": [
+        {
+          "case": "civitas-core-903",
+          "issue": "issue-001",
+          "severity": "high"
+        },
+        {
+          "case": "documenso-1141",
+          "issue": "1141-field-read-authorization",
+          "severity": "high"
+        },
+        {
+          "case": "documenso-1141",
+          "issue": "1141-signing-field-typecheck",
+          "severity": "high"
+        },
+        {
+          "case": "documenso-674",
+          "issue": "674-list-signing-credentials",
+          "severity": "high"
+        },
+        {
+          "case": "smatchet-2635",
+          "issue": "smatchet-2635-thread-provenance",
+          "severity": "high"
+        },
+        {
+          "case": "smatchet-2635",
+          "issue": "smatchet-2635-unreadable-review-masked-by-count",
+          "severity": "high"
+        },
+        {
+          "case": "wayfare-998",
+          "issue": "wayfare-998-01",
+          "severity": "high"
+        }
+      ],
+      "findings_citing_unchanged_code": 0
+    },
+    "coderabbit": {
+      "findings": 39,
+      "reference_issues": 63,
+      "distinct_issues_detected": 19,
+      "actionable_precision": 0.48717948717948717,
+      "recall": 0.30158730158730157,
+      "duplicate_findings": 0,
+      "non_actionable_findings": 20,
+      "issues_with_unchanged_evidence": 9,
+      "detected_by_severity": {
+        "critical": 0,
+        "high": 1,
+        "medium": 6,
+        "low": 12
+      },
+      "high_severity_misses": [
+        {
+          "case": "civitas-core-903",
+          "issue": "issue-001",
+          "severity": "high"
+        },
+        {
+          "case": "documenso-1141",
+          "issue": "1141-field-read-authorization",
+          "severity": "high"
+        },
+        {
+          "case": "documenso-1141",
+          "issue": "1141-signing-field-typecheck",
+          "severity": "high"
+        },
+        {
+          "case": "documenso-674",
+          "issue": "674-list-signing-credentials",
+          "severity": "high"
+        },
+        {
+          "case": "smatchet-2635",
+          "issue": "smatchet-2635-thread-provenance",
+          "severity": "high"
+        },
+        {
+          "case": "smatchet-2635",
+          "issue": "smatchet-2635-unreadable-review-masked-by-count",
+          "severity": "high"
+        }
+      ],
+      "findings_citing_unchanged_code": 9
+    }
+  },
+  "development": {
+    "codeadvisor": {
+      "findings": 0,
+      "reference_issues": 60,
+      "distinct_issues_detected": 0,
+      "actionable_precision": null,
+      "recall": 0.0,
+      "duplicate_findings": 0,
+      "non_actionable_findings": 0,
+      "issues_with_unchanged_evidence": 0,
+      "detected_by_severity": {
+        "critical": 0,
+        "high": 0,
+        "medium": 0,
+        "low": 0
+      },
+      "high_severity_misses": [
+        {
+          "case": "civitas-core-903",
+          "issue": "issue-001",
+          "severity": "high"
+        },
+        {
+          "case": "documenso-1141",
+          "issue": "1141-field-read-authorization",
+          "severity": "high"
+        },
+        {
+          "case": "documenso-1141",
+          "issue": "1141-signing-field-typecheck",
+          "severity": "high"
+        },
+        {
+          "case": "documenso-674",
+          "issue": "674-list-signing-credentials",
+          "severity": "high"
+        },
+        {
+          "case": "smatchet-2635",
+          "issue": "smatchet-2635-thread-provenance",
+          "severity": "high"
+        },
+        {
+          "case": "smatchet-2635",
+          "issue": "smatchet-2635-unreadable-review-masked-by-count",
+          "severity": "high"
+        }
+      ],
+      "findings_citing_unchanged_code": 0
+    },
+    "coderabbit": {
+      "findings": 38,
+      "reference_issues": 60,
+      "distinct_issues_detected": 18,
+      "actionable_precision": 0.47368421052631576,
+      "recall": 0.3,
+      "duplicate_findings": 0,
+      "non_actionable_findings": 20,
+      "issues_with_unchanged_evidence": 8,
+      "detected_by_severity": {
+        "critical": 0,
+        "high": 0,
+        "medium": 6,
+        "low": 12
+      },
+      "high_severity_misses": [
+        {
+          "case": "civitas-core-903",
+          "issue": "issue-001",
+          "severity": "high"
+        },
+        {
+          "case": "documenso-1141",
+          "issue": "1141-field-read-authorization",
+          "severity": "high"
+        },
+        {
+          "case": "documenso-1141",
+          "issue": "1141-signing-field-typecheck",
+          "severity": "high"
+        },
+        {
+          "case": "documenso-674",
+          "issue": "674-list-signing-credentials",
+          "severity": "high"
+        },
+        {
+          "case": "smatchet-2635",
+          "issue": "smatchet-2635-thread-provenance",
+          "severity": "high"
+        },
+        {
+          "case": "smatchet-2635",
+          "issue": "smatchet-2635-unreadable-review-masked-by-count",
+          "severity": "high"
+        }
+      ],
+      "findings_citing_unchanged_code": 8
+    }
+  },
+  "held-out": {
+    "codeadvisor": {
+      "findings": 0,
+      "reference_issues": 3,
+      "distinct_issues_detected": 0,
+      "actionable_precision": null,
+      "recall": 0.0,
+      "duplicate_findings": 0,
+      "non_actionable_findings": 0,
+      "issues_with_unchanged_evidence": 0,
+      "detected_by_severity": {
+        "critical": 0,
+        "high": 0,
+        "medium": 0,
+        "low": 0
+      },
+      "high_severity_misses": [
+        {
+          "case": "wayfare-998",
+          "issue": "wayfare-998-01",
+          "severity": "high"
+        }
+      ],
+      "findings_citing_unchanged_code": 0
+    },
+    "coderabbit": {
+      "findings": 1,
+      "reference_issues": 3,
+      "distinct_issues_detected": 1,
+      "actionable_precision": 1.0,
+      "recall": 0.3333333333333333,
+      "duplicate_findings": 0,
+      "non_actionable_findings": 0,
+      "issues_with_unchanged_evidence": 1,
+      "detected_by_severity": {
+        "critical": 0,
+        "high": 1,
+        "medium": 0,
+        "low": 0
+      },
+      "high_severity_misses": [],
+      "findings_citing_unchanged_code": 1
+    }
+  }
+}

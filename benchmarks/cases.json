@@ -1,0 +1,81 @@
+{
+  "model": {
+    "name": "qwen2.5-coder-3b-instruct-q4_k_m",
+    "repository": "Qwen/Qwen2.5-Coder-3B-Instruct-GGUF",
+    "revision": "f74adce6aa16316c625447af059dbebe4983757c",
+    "gguf_sha256": "724fb256bec1ff062b2f65e4569e871ad2e95ab2a3989723d1769c54294730b7",
+    "runtime": "llama.cpp b13101",
+    "runtime_context": 16384,
+    "engine_version": "3",
+    "index_version": "3",
+    "context_budget": 12000,
+    "temperature": 0,
+    "completion_limit": 2000,
+    "scanners": ["credentials", "transport"],
+    "history": "empty"
+  },
+  "cases": [
+    {
+      "id": "documenso-674",
+      "repository": "documenso/documenso",
+      "change": 674,
+      "review": 1781167941,
+      "split": "development",
+      "base": "e4b7747f663412f4af6021796e423d5c5c4e86e6",
+      "head": "e79d3855349dee74be5be8a036653d267d9f9bd5",
+      "history_cutoff": "2023-12-14T07:29:07Z",
+      "patch_sha256": "fe14a271c7fb2d42dc7b9b94bd85889a633474e62e2bcd403ed56502df2d6f67"
+    },
+    {
+      "id": "documenso-1141",
+      "repository": "documenso/documenso",
+      "change": 1141,
+      "review": 2068369351,
+      "split": "development",
+      "base": "d37edc43514b7d9f875acb969b42d7dbf2fb8ff5",
+      "head": "330cc0f7c5fa53e407a73eb85813487d85ed09dc",
+      "history_cutoff": "2024-05-21T11:31:08Z",
+      "patch_sha256": "7bf5ebea92dab872282ec54540899178f229f43bd9d67bf026469cd671ed2b5a"
+    },
+    {
+      "id": "smatchet-2635",
+      "repository": "alexandrosk0/Smatchet",
+      "change": 2635,
+      "review": 6211152281,
+      "split": "development",
+      "base": "99bf78e82ad375c588268b9fda4a42cc5e86fb51",
+      "head": "b2b11704c32cab05ee7920ac106edb516af82712",
+      "history_cutoff": "2026-12-06T14:14:57Z",
+      "patch_sha256": "4bdaf2121e33c452925a1e9a47960172aeb2ca2b62c0057b44cd9ce9656d8c31"
+    },
+    {
+      "id": "wayfare-998",
+      "repository": "Wayfare-labs/wayfare",
+      "change": 998,
+      "review": 6130528720,
+      "split": "held-out",
+      "base": "e6e9484dcc32e8f6c7ca399e55fc93f5a5593a75",
+      "head": "d828cd4cdd5616a7adef010bd8853e6062d0bb3a",
+      "history_cutoff": "2026-12-01T11:42:24Z",
+      "patch_sha256": "d477b83a393492be840a5c5f476baab4e5dceecc8568062a89a4817c33b871dc",
+      "body_locations": [".github/scripts/auto-merge-gate.sh:293-296"]
+    },
+    {
+      "id": "civitas-core-903",
+      "forge": "gitlab",
+      "origin": "https://gitlab.com",
+      "repository": "civitas-connect/civitas-core/civitas-core-v2/civitas-core-platform",
+      "change": 903,
+      "version": 2070954204,
+      "review": 3943273257,
+      "reviewer": "group_78954426_bot_a44220a8ac151a6e10a656d320db963b",
+      "notes": [3943273257],
+      "split": "development",
+      "base": "ca00dcdb2f74bed0c4be5bde07f42c0ddfc05a20",
+      "start": "b2b341fd47cc3b6c359f46ee2ae87fa6957a297e",
+      "head": "c6dd301595888c7884413af9a20a9de8b99b567e",
+      "history_cutoff": "2026-10-02T07:30:01.912Z",
+      "patch_sha256": "379344ae8926bb61af7f747103b57fc29fc664498446483f8f14ad02875114a3"
+    }
+  ]
+}

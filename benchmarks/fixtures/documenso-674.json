@@ -1,0 +1,190 @@
+{
+  "id": "documenso-674",
+  "repository": "documenso/documenso",
+  "change": 674,
+  "review": 1781167941,
+  "split": "development",
+  "base": "e4b7747f663412f4af6021796e423d5c5c4e86e6",
+  "head": "e79d3855349dee74be5be8a036653d267d9f9bd5",
+  "history_cutoff": "2023-12-14T07:29:07Z",
+  "patch_sha256": "fe14a271c7fb2d42dc7b9b94bd85889a633474e62e2bcd403ed56502df2d6f67",
+  "forge": "github",
+  "git_url": "https://github.com/documenso/documenso.git",
+  "review_url": "https://github.com/documenso/documenso/pull/674#pullrequestreview-1781167941",
+  "files": 24,
+  "insertions": 1328,
+  "deletions": 6,
+  "findings": [
+    {
+      "id": "1426316122",
+      "kind": "inline",
+      "url": "https://github.com/documenso/documenso/pull/674#discussion_r1426316122",
+      "path": "packages/lib/constants/time.ts",
+      "side": "head",
+      "line": 7,
+      "text": "The constants `ONE_MONTH` and `ONE_YEAR` are based on a simplified model of time, assuming every month has 30 days and every year has 365 days. This may lead to inaccuracies over long periods, especially for functionality sensitive to the exact number of days in a month or leap years. Consider using more precise calculations or document these assumptions to avoid potential confusion."
+    },
+    {
+      "id": "1426316128",
+      "kind": "inline",
+      "url": "https://github.com/documenso/documenso/pull/674#discussion_r1426316128",
+      "path": "packages/lib/server-only/public-api/delete-api-token-by-id.ts",
+      "side": "head",
+      "line": 14,
+      "text": "The `where` clause in the Prisma delete operation is incorrectly structured. Prisma expects a single object with fields that uniquely identify the record. If `id` and `userId` are used together as a composite key, they should be nested within an object that represents the unique constraint in the Prisma schema."
+    },
+    {
+      "id": "1426316138",
+      "kind": "inline",
+      "url": "https://github.com/documenso/documenso/pull/674#discussion_r1426316138",
+      "path": "packages/trpc/server/api-token-router/router.ts",
+      "side": "head",
+      "line": 78,
+      "text": "The error handling in the catch blocks uses `BAD_REQUEST` for all types of errors, which might not be appropriate for server-side issues. Consider using `INTERNAL_SERVER_ERROR` for unexpected failures and ensure that actual errors are logged or sent to an error tracking service for better observability and debugging."
+    },
+    {
+      "id": "1426316151",
+      "kind": "inline",
+      "url": "https://github.com/documenso/documenso/pull/674#discussion_r1426316151",
+      "path": "packages/trpc/api-contract/schema.ts",
+      "side": "head",
+      "line": 8,
+      "text": "The `GetDocumentsQuerySchema` uses strings for `page` and `perPage`. Typically, these parameters are integers. Verify if the API expects these as strings or if they should be converted to integers."
+    },
+    {
+      "id": "1426316158",
+      "kind": "inline",
+      "url": "https://github.com/documenso/documenso/pull/674#discussion_r1426316158",
+      "path": "packages/lib/server-only/public-api/get-user-by-token.ts",
+      "side": "head",
+      "line": 18,
+      "text": "The error message 'Token not found' could potentially reveal to an unauthorized user whether a token exists. Consider using a more generic error message that does not differentiate between a non-existent token and an invalid one."
+    },
+    {
+      "id": "1426316172",
+      "kind": "inline",
+      "url": "https://github.com/documenso/documenso/pull/674#discussion_r1426316172",
+      "path": "apps/web/src/pages/api/v1/[...ts-rest].tsx",
+      "side": "head",
+      "line": 30,
+      "text": "Potential security issue: Directly returning exception messages to the client could leak sensitive information. Consider using generic error messages for the client."
+    },
+    {
+      "id": "1426316191",
+      "kind": "inline",
+      "url": "https://github.com/documenso/documenso/pull/674#discussion_r1426316191",
+      "path": "apps/web/src/components/(dashboard)/settings/token/delete-token-dialog.tsx",
+      "side": "head",
+      "line": 154,
+      "text": "The `onClick` handler for the cancel button is incorrect; it should be a function that toggles the `isOpen` state."
+    },
+    {
+      "id": "1426316196",
+      "kind": "inline",
+      "url": "https://github.com/documenso/documenso/pull/674#discussion_r1426316196",
+      "path": "apps/web/src/components/(dashboard)/settings/token/delete-token-dialog.tsx",
+      "side": "head",
+      "line": 91,
+      "text": "The error message in the toast incorrectly refers to deleting a \"team\" instead of a \"token\"."
+    },
+    {
+      "id": "1426316209",
+      "kind": "inline",
+      "url": "https://github.com/documenso/documenso/pull/674#discussion_r1426316209",
+      "path": "apps/web/src/pages/api/v1/[...ts-rest].tsx",
+      "side": "head",
+      "line": 60,
+      "text": "Potential bug: Ensure that `documentId` is a valid number before proceeding with database operations to avoid unexpected behavior.\n\n\n\nAlso applies to: 93-93, 153-153"
+    },
+    {
+      "id": "1426316212",
+      "kind": "inline",
+      "url": "https://github.com/documenso/documenso/pull/674#discussion_r1426316212",
+      "path": "apps/web/src/pages/api/v1/[...ts-rest].tsx",
+      "side": "head",
+      "line": 133,
+      "text": "Incorrect status code: Use a 500 status code for server errors instead of 404, which indicates \"Not Found\"."
+    },
+    {
+      "id": "1426316217",
+      "kind": "inline",
+      "url": "https://github.com/documenso/documenso/pull/674#discussion_r1426316217",
+      "path": "apps/web/src/pages/api/v1/[...ts-rest].tsx",
+      "side": "head",
+      "line": 150,
+      "text": "Code repetition: Consider refactoring the repeated token checks into a middleware function to improve maintainability."
+    },
+    {
+      "id": "1426316231",
+      "kind": "inline",
+      "url": "https://github.com/documenso/documenso/pull/674#discussion_r1426316231",
+      "path": "apps/web/src/pages/api/v1/[...ts-rest].tsx",
+      "side": "head",
+      "line": 161,
+      "text": "Potential null reference: Add a check for the existence of the document after retrieving it to avoid runtime errors."
+    },
+    {
+      "id": "1426316236",
+      "kind": "inline",
+      "url": "https://github.com/documenso/documenso/pull/674#discussion_r1426316236",
+      "path": "packages/lib/server-only/public-api/create-api-token.ts",
+      "side": "head",
+      "line": 34,
+      "text": "The implementation of `createApiToken` includes a comment indicating it's a quick implementation for testing that needs double-checking. Ensure that the token generation and storage logic is secure and robust, especially since this is part of a public-facing API."
+    },
+    {
+      "id": "1426316251",
+      "kind": "inline",
+      "url": "https://github.com/documenso/documenso/pull/674#discussion_r1426316251",
+      "path": "packages/prisma/schema.prisma",
+      "side": "head",
+      "line": 74,
+      "text": "The `token` field in the `ApiToken` model is sensitive information and should be stored securely. Consider hashing or encrypting this field before persisting it to the database."
+    },
+    {
+      "id": "1426316260",
+      "kind": "inline",
+      "url": "https://github.com/documenso/documenso/pull/674#discussion_r1426316260",
+      "path": "packages/prisma/schema.prisma",
+      "side": "head",
+      "line": 79,
+      "text": "Consider the cascading behavior for the `user` relation in the `ApiToken` model. The default is `Restrict`, which may or may not be the desired behavior when a `User` is deleted.\n\n\n\n\n\n---\n\nFor consistency with other models, consider adding `onDelete: Cascade` to the `user` relation in the `ApiToken` model, unless there is a specific reason to retain tokens after a user is deleted."
+    },
+    {
+      "id": "1426316286",
+      "kind": "inline",
+      "url": "https://github.com/documenso/documenso/pull/674#discussion_r1426316286",
+      "path": "apps/web/src/components/forms/token.tsx",
+      "side": "head",
+      "line": 67,
+      "text": "Consider setting `showNewToken` to `false` directly in `onDelete` instead of toggling it to ensure the UI state is consistent with user actions."
+    },
+    {
+      "id": "1426316292",
+      "kind": "inline",
+      "url": "https://github.com/documenso/documenso/pull/674#discussion_r1426316292",
+      "path": "apps/web/src/components/forms/token.tsx",
+      "side": "head",
+      "line": 77,
+      "text": "Consider adding error handling for the `copy` operation in the `copyToken` function."
+    },
+    {
+      "id": "1426316306",
+      "kind": "inline",
+      "url": "https://github.com/documenso/documenso/pull/674#discussion_r1426316306",
+      "path": "apps/web/src/components/forms/token.tsx",
+      "side": "head",
+      "line": 129,
+      "text": "Consider adding an error state UI to handle scenarios where token fetching fails."
+    },
+    {
+      "id": "1426316311",
+      "kind": "inline",
+      "url": "https://github.com/documenso/documenso/pull/674#discussion_r1426316311",
+      "path": "apps/web/src/components/forms/token.tsx",
+      "side": "head",
+      "line": 150,
+      "text": "The expiration date should be calculated from the `expires` property, not `createdAt`."
+    }
+  ]
+}
