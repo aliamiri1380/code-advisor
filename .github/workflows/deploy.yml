@@ -19,5 +19,6 @@ jobs:
           script: |
             mkdir -p /home/CodeAdvisor
             cd /home/CodeAdvisor
+            git init
             git pull --ff-only origin main
-            docker compose restart
+            docker compose restart code-advisor
