@@ -66,13 +66,18 @@ final class WorkspaceController
     public function createRepository(Request $request, int $organization): JsonResponse
     {
         $scope = Access::organization($request->user(), $organization, 'admin');
-        $data = $request->validate([
-            'name' => 'required|string|max:100',
-            'target' => ['required', ...self::GIT_REF_RULES],
-            'team_id' => ['nullable', 'integer', Rule::exists('teams', 'id')->where('organization_id', $scope->id)],
-        ]);
+        $data = $request->validate($this->repositoryRules($scope->id));
 
         return response()->json($scope->repositories()->create($data), 201);
+    }
+
+    private function repositoryRules(int $organization): array
+    {
+        return [
+            'name' => ['required', 'string', 'max:100'],
+            'target' => ['required', ...self::GIT_REF_RULES],
+            'team_id' => ['nullable', 'integer', Rule::exists('teams', 'id')->where('organization_id', $organization)],
+        ];
     }
 
     public function updateOrganization(Request $request, int $organization): JsonResponse
@@ -94,13 +99,29 @@ final class WorkspaceController
     public function updateRepository(Request $request, int $organization, int $repository): JsonResponse
     {
         $scope = Access::repository($request->user(), $organization, $repository, 'admin');
-        $changes = $request->validate(['target' => ['sometimes', 'required', ...self::GIT_REF_RULES]]);
+        if ($request->has('team_id')) {
+            abort_unless(Access::allows($request->user()->id, $scope->organization, 'admin'), 403);
+        }
+        $changes = $request->validate(array_map(
+            fn (array $rules): array => ['sometimes', ...$rules], $this->repositoryRules($organization),
+        ));
         if (isset($changes['target']) && $changes['target'] !== $scope->target && $scope->source_ready) {
             $git = $this->reviewSource($scope, 'target');
             $this->reviewCommit($git, $changes['target'], 'target');
-            $scope = Access::repository($request->user(), $organization, $repository, 'admin');
         }
-        $scope->update($changes + ['settings' => ReviewPolicy::update($scope->settings ?? [], $request->all())]);
+        $scope = DB::transaction(function () use ($request, $organization, $repository, $changes): Repository {
+            $repo = Access::repository($request->user(), $organization, $repository, 'admin', lockForUpdate: true);
+            if (array_key_exists('team_id', $changes)) {
+                abort_unless(Access::allows($request->user()->id, $repo->organization, 'admin'), 403);
+            }
+            $settings = ReviewPolicy::update($repo->settings ?? [], $request->all());
+            if ($settings !== ($repo->settings ?? [])) {
+                $changes['settings'] = $settings;
+            }
+            $repo->update($changes);
+
+            return $repo->wasChanged('team_id') ? $repo->load('team') : $repo;
+        }, 3);
 
         return response()->json(ReviewPolicy::effective($scope));
     }

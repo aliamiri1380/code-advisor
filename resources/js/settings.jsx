@@ -39,7 +39,59 @@ function effectiveLabel(value) {
     return String(value ?? '') || 'None';
 }
 
-export function PolicyForm({ path, scope, settings = {}, policy, profiles = {}, target, defaultBranch, onSaved, editable = true }) {
+export function RepositoryDetailsForm({ path, repository, teams, defaultBranch, onSaved, editable }) {
+    const [pending, setPending] = useState(false);
+    const [error, setError] = useState('');
+    const [saved, setSaved] = useState(false);
+    const { name, target, team_id: teamId } = repository;
+    const team = teamId == null ? 'unassigned' : String(teamId);
+
+    async function submit(event) {
+        event.preventDefault();
+        if (!editable || pending) return;
+        const fields = new FormData(event.currentTarget);
+        const nextName = fields.get('name').trim();
+        const nextTarget = fields.get('target').trim();
+        const nextTeam = fields.get('team_id');
+        const changes = {};
+        if (nextName !== name) changes.name = nextName;
+        if (nextTarget !== target) changes.target = nextTarget;
+        if (nextTeam !== null && nextTeam !== team) changes.team_id = nextTeam === 'unassigned' ? null : Number(nextTeam);
+        setPending(true);
+        setError('');
+        setSaved(false);
+        try {
+            await api(`${path}/settings`, { method: 'PATCH', body: changes });
+            await onSaved();
+            setSaved(true);
+        } catch (failure) {
+            setError(failure.message);
+        } finally {
+            setPending(false);
+        }
+    }
+
+    return <Panel title="Repository details" description="Manage the repository name, target branch, and owning team."
+        action={!editable && <Status value="viewer">Read only</Status>}>
+        <form className="form-stack" key={JSON.stringify([name, target, team])} onSubmit={submit}>
+            <div className="form-grid">
+                <TextInput label="Repository name" name="name" defaultValue={name} maxLength={100} required disabled={!editable || pending} />
+                <TextInput label="Target branch" name="target" defaultValue={target} maxLength={200} required disabled={!editable || pending}
+                    hint={defaultBranch ? `Manual reviews compare against this branch. GitLab default: ${defaultBranch}.` : 'Manual reviews compare against this branch.'} />
+                {teams ? <div className="form-stack">
+                    <SelectField label="Owning team" name="team_id" defaultValue={team} isDisabled={pending}
+                        options={[[ 'unassigned', 'Unassigned' ], ...teams.map(({ id, name }) => [String(id), name])]} />
+                    <small className="fine-print">The owning team contributes access and review settings.</small>
+                </div> : <TextInput label="Owning team" value={repository.team?.name ?? 'Unassigned'} disabled />}
+            </div>
+            {error && <Notice tone="danger">{error}</Notice>}
+            {saved && <Notice tone="success">Repository details saved.</Notice>}
+            {editable && <div className="actions"><Button type="submit" isDisabled={pending}><Save size={16} aria-hidden="true" />{pending ? 'Saving…' : 'Save details'}</Button></div>}
+        </form>
+    </Panel>;
+}
+
+export function PolicyForm({ path, scope, settings = {}, policy, profiles = {}, onSaved, editable = true }) {
     const [pending, setPending] = useState(false);
     const [error, setError] = useState('');
     const [saved, setSaved] = useState(false);
@@ -49,7 +101,6 @@ export function PolicyForm({ path, scope, settings = {}, policy, profiles = {}, 
         event.preventDefault();
         const fields = new FormData(event.currentTarget);
         const changes = { locked_fields: (settings.locked_fields ?? []).filter(inheritedLock) };
-        if (fields.has('target') && fields.get('target') !== target) changes.target = fields.get('target');
         for (const key of Object.values(groups).flatMap(Object.keys)) {
             if (!fields.has(key) && !fields.has(`override_${key}`)) continue;
             const value = fields.get(key);
@@ -77,9 +128,7 @@ export function PolicyForm({ path, scope, settings = {}, policy, profiles = {}, 
     const names = [...new Set(['default', ...Object.keys(profiles), ...(settings.ai_profile ? [settings.ai_profile] : [])])];
     return <Panel title="Review settings" description="Defaults inherit from organization to team to repository. Locked settings cannot be changed at a lower scope."
         action={!editable && <Status value="viewer">Read only</Status>}>
-        <form className="form-stack" key={JSON.stringify([settings, target])} onSubmit={submit}>
-            {target !== undefined && <TextInput label="Target branch" name="target" defaultValue={target} maxLength={200} required disabled={!editable}
-                hint={defaultBranch ? `Manual reviews compare against this branch. GitLab default: ${defaultBranch}.` : 'Manual reviews compare against this branch.'} />}
+        <form className="form-stack" key={JSON.stringify(settings)} onSubmit={submit}>
             {Object.entries(groups).map(([group, fields], index) => <Collapsible className="policy-group" key={group} defaultExpanded={index === 0}
                 title={<span><strong>{group}</strong><small>{descriptions[group]}</small></span>}>
                 <div className="settings-grid">

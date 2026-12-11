@@ -20,6 +20,7 @@ final class AccessTest extends TestCase
         $this->actingAs($owner);
         $org = $this->postJson('/api/organizations', ['name' => 'Scoped'])->assertCreated()->json('id');
         $root = "/api/organizations/$org";
+        $team = $this->postJson("$root/teams", ['name' => 'Backend'])->assertCreated()->json('id');
         $one = $this->postJson("$root/repositories", ['name' => 'One', 'target' => 'main'])->assertCreated()->json('id');
         $two = $this->postJson("$root/repositories", ['name' => 'Two', 'target' => 'main'])->assertCreated()->json('id');
         $url = "$root/repositories/$one";
@@ -29,6 +30,9 @@ final class AccessTest extends TestCase
         $this->getJson('/api/organizations')->assertJsonCount(1, '0.repositories');
         $this->getJson("$root/repositories/$two")->assertNotFound();
         $this->patchJson("$root/settings", ['gitlab' => true])->assertForbidden();
+        $this->patchJson("$url/settings", ['team_id' => $team])->assertForbidden();
+        $this->patchJson("$url/settings", ['name' => 'Changed', 'target' => 'trunk'])->assertOk();
+        $this->getJson($url)->assertJsonPath('repository.name', 'Changed')->assertJsonPath('repository.target', 'trunk');
         $this->patchJson("$url/settings", ['gitlab' => true])->assertOk()->assertJsonPath('values.gitlab', false)
             ->assertJsonPath('locked.gitlab', 'organization');
         $this->actingAs($owner)->deleteJson("$url/members/$grant")->assertNoContent();
@@ -48,7 +52,7 @@ final class AccessTest extends TestCase
             $grant = $this->postJson("$url/members", ['email' => $reviewer->email, 'role' => 'reviewer'])->assertCreated()->json('id');
 
             Bus::fake([RunReview::class]);
-            $this->actingAs($reviewer)->patchJson("$url/settings", ['target' => 'change'])->assertForbidden();
+            $this->actingAs($reviewer)->patchJson("$url/settings", ['name' => 'Rejected', 'target' => 'change'])->assertForbidden();
             $run = $this->actingAs($reviewer)->postJson("$url/runs", ['ai' => false, 'security' => true])->assertAccepted()->json('id');
             $this->actingAs($owner)->deleteJson("$url/members/$grant")->assertNoContent();
             $this->app->call([new RunReview($run), 'handle']);

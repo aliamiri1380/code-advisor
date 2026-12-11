@@ -23,6 +23,29 @@ final class WorkspaceTest extends TestCase
         $this->patchJson("/api/organizations/$organization/settings", ['dashboard' => false])->assertNotFound();
     }
 
+    public function test_repository_details_can_be_edited_after_creation(): void
+    {
+        [$organization, $repository] = $this->createRepository();
+        $root = "/api/organizations/$organization";
+        $url = "$root/repositories/$repository";
+        $team = $this->postJson("$root/teams", ['name' => 'Infrastructure'])->assertCreated()->json('id');
+        $this->patchJson("$root/teams/$team/settings", ['review_depth' => 'deep'])->assertOk();
+        $this->patchJson("$url/settings", ['include_history' => false])->assertOk();
+
+        $this->patchJson("$url/settings", ['name' => 'Payments', 'target' => 'master', 'team_id' => $team])
+            ->assertOk()->assertJsonPath('values.review_depth', 'deep')->assertJsonPath('values.include_history', false);
+        $this->getJson('/api/organizations')->assertJsonPath('0.repositories.0.name', 'Payments')
+            ->assertJsonPath('0.repositories.0.target', 'master')->assertJsonPath('0.repositories.0.team_id', $team);
+
+        $other = $this->postJson('/api/organizations', ['name' => 'Other'])->assertCreated()->json('id');
+        $otherTeam = $this->postJson("/api/organizations/$other/teams", ['name' => 'Another team'])->assertCreated()->json('id');
+        $this->patchJson("$url/settings", ['name' => 'Rejected', 'team_id' => $otherTeam])->assertUnprocessable()->assertInvalid('team_id');
+        $this->getJson($url)->assertJsonPath('repository.name', 'Payments')->assertJsonPath('repository.team_id', $team);
+
+        $this->patchJson("$url/settings", ['team_id' => null])->assertOk()->assertJsonPath('values.review_depth', 'standard');
+        $this->getJson($url)->assertJsonPath('repository.team_id', null)->assertJsonPath('repository.target', 'master');
+    }
+
     public function test_review_results_and_issue_lifecycle_are_persistent(): void
     {
         [$organization, $repository, $team] = $this->createRepository();
@@ -77,8 +100,8 @@ final class WorkspaceTest extends TestCase
             }
             $this->assertDatabaseCount('review_runs', 0);
 
-            $this->patchJson("$url/settings", ['target' => 'missing'])->assertUnprocessable()->assertJsonValidationErrors('target');
-            $this->getJson($url)->assertJsonPath('repository.target', 'main');
+            $this->patchJson("$url/settings", ['target' => 'missing', 'name' => 'Rejected'])->assertUnprocessable()->assertJsonValidationErrors('target');
+            $this->getJson($url)->assertJsonPath('repository.target', 'main')->assertJsonPath('repository.name', 'Checkout');
             $this->patchJson("$url/settings", ['target' => 'release/current'])->assertOk();
             $this->getJson($url)->assertJsonPath('repository.target', 'release/current');
             $this->postJson("$url/runs", $stages + ['head' => 'missing'])->assertUnprocessable()->assertJsonValidationErrors('head');

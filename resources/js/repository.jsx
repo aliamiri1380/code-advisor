@@ -6,7 +6,7 @@ import { api, useResource, useReviewPolling } from './api';
 import { Integrations } from './integrations';
 import { workspaceUrl } from './navigation';
 import { FindingHistory, MergeRequest, MergeRequestList, RunResult, RunRows } from './review-details';
-import { MembersPanel, PolicyForm } from './settings';
+import { MembersPanel, PolicyForm, RepositoryDetailsForm } from './settings';
 import { date, Dialog, EmptyState, label, Loading, Notice, PageHeader, Panel, SelectField, sourceLabel, Status, TextInput } from './ui';
 
 const issueStatuses = ['open', 'reintroduced', 'under_investigation', 'resolved', 'dismissed', 'accepted_risk'];
@@ -293,9 +293,10 @@ export function Repository({ repository, organization, page, detail, reloadWorks
                     canReview={canReview} policy={data.policy.values} onSaved={saved} section={detail} settingsUrl={link('settings')} />;
             case 'settings':
                 return <>
+                    <RepositoryDetailsForm path={path} repository={current} teams={organization.role === 'admin' ? organization.teams : null}
+                        defaultBranch={data.gitlab?.active ? data.gitlab.default_branch : undefined} onSaved={saved} editable={admin} />
                     <PolicyForm path={path} scope="repository" settings={current.settings ?? {}} policy={data.policy}
-                        profiles={data.ai_profiles} target={current.target} defaultBranch={data.gitlab?.active ? data.gitlab.default_branch : undefined}
-                        onSaved={saved} editable={admin} />
+                        profiles={data.ai_profiles} onSaved={saved} editable={admin} />
                     {admin && <>
                         <MembersPanel path={path} />
                         <RepositoryRemoval path={path} name={current.name} onDeleted={deleted} />
