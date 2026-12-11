@@ -242,7 +242,8 @@ export function Repository({ repository, organization, page, detail, reloadWorks
             case 'settings':
                 return <>
                     <PolicyForm path={path} scope="repository" settings={current.settings ?? {}} policy={data.policy}
-                        profiles={data.ai_profiles} onSaved={saved} editable={admin} />
+                        profiles={data.ai_profiles} target={current.target} defaultBranch={data.gitlab?.active ? data.gitlab.default_branch : undefined}
+                        onSaved={saved} editable={admin} />
                     {admin && <MembersPanel path={path} />}
                 </>;
             default:

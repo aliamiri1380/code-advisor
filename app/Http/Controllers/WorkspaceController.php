@@ -24,6 +24,8 @@ use RuntimeException;
 
 final class WorkspaceController
 {
+    private const GIT_REF_RULES = ['string', 'max:200', 'not_regex:/[\x00-\x20\x7f]/'];
+
     public function index(Request $request): JsonResponse
     {
         $user = $request->user();
@@ -64,7 +66,7 @@ final class WorkspaceController
         $scope = Access::organization($request->user(), $organization, 'admin');
         $data = $request->validate([
             'name' => 'required|string|max:100',
-            'target' => 'required|string|max:200|not_regex:/[\x00-\x20\x7f]/',
+            'target' => ['required', ...self::GIT_REF_RULES],
             'team_id' => ['nullable', 'integer', Rule::exists('teams', 'id')->where('organization_id', $scope->id)],
         ]);
 
@@ -90,7 +92,13 @@ final class WorkspaceController
     public function updateRepository(Request $request, int $organization, int $repository): JsonResponse
     {
         $scope = Access::repository($request->user(), $organization, $repository, 'admin');
-        $scope->update(['settings' => ReviewPolicy::update($scope->settings ?? [], $request->all())]);
+        $changes = $request->validate(['target' => ['sometimes', 'required', ...self::GIT_REF_RULES]]);
+        if (isset($changes['target']) && $changes['target'] !== $scope->target && $scope->source_ready) {
+            $git = $this->reviewSource($scope, 'target');
+            $this->reviewCommit($git, $changes['target'], 'target');
+            $scope = Access::repository($request->user(), $organization, $repository, 'admin');
+        }
+        $scope->update($changes + ['settings' => ReviewPolicy::update($scope->settings ?? [], $request->all())]);
 
         return response()->json(ReviewPolicy::effective($scope));
     }
@@ -171,7 +179,7 @@ final class WorkspaceController
     {
         $scope = Access::repository($request->user(), $organization, $repository, 'reviewer');
         $input = $request->validate([
-            'head' => 'nullable|string|max:200|not_regex:/[\x00-\x20\x7f]/',
+            'head' => ['nullable', ...self::GIT_REF_RULES],
             'ai' => 'required|boolean',
             'security' => 'required|boolean',
         ]);
@@ -179,10 +187,11 @@ final class WorkspaceController
             throw ValidationException::withMessages(['ai' => 'Select at least one review stage.']);
         }
         abort_unless($scope->source_ready, 409, 'Connect GitLab or attach a Git source before requesting a review.');
+        $git = $this->reviewSource($scope, 'head');
+        $target = $this->reviewCommit($git, $scope->target, 'target');
+        $head = $this->reviewCommit($git, $input['head'] ?? 'HEAD', 'head');
         try {
-            $git = $scope->source_path ? new GitRepository($scope->source_path) : (new GitLabMirror())->open($scope->gitlab);
-            $head = $git->commit($input['head'] ?? 'HEAD');
-            $base = $git->mergeBase($scope->target, $head);
+            $base = $git->mergeBase($target, $head);
         } catch (RuntimeException $exception) {
             throw ValidationException::withMessages(['head' => $exception->getMessage()]);
         }
@@ -205,6 +214,27 @@ final class WorkspaceController
         });
 
         return response()->json(['id' => $policy['dashboard'] ? $run->id : null, 'status' => $run->status], 202);
+    }
+
+    private function reviewSource(Repository $repository, string $field): GitRepository
+    {
+        try {
+            return $repository->source_path ? new GitRepository($repository->source_path) : (new GitLabMirror())->open($repository->gitlab);
+        } catch (RuntimeException $exception) {
+            throw ValidationException::withMessages([$field => $exception->getMessage()]);
+        }
+    }
+
+    private function reviewCommit(GitRepository $git, string $ref, string $field): string
+    {
+        try {
+            return $git->commit($ref);
+        } catch (RuntimeException) {
+            $message = $field === 'target'
+                ? "Target branch \"$ref\" was not found in the Git source. Set an existing target branch in repository Settings."
+                : "Branch or commit \"$ref\" was not found in the Git source.";
+            throw ValidationException::withMessages([$field => $message]);
+        }
     }
 
     public function updateIssue(Request $request, int $organization, int $repository, int $issue): JsonResponse

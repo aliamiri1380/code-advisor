@@ -68,7 +68,7 @@ export function RunResult({ run, issueUrl, repositoryPath }) {
             {earlierPending && <Loading>Checking earlier reviews of these commits…</Loading>}
             {earlierError && <p role="status" className="subtle">Couldn’t load findings from earlier reviews.</p>}
             {earlier?.length > 0 && <div className="result-findings"><h3>Earlier confirmed findings <small>{earlier.length}</small></h3>
-                <p className="subtle">Open AI findings on the same base and head that this run didn’t report or rated lower.</p>
+                <p className="subtle">AI findings still open from earlier reviews of the same base and head. This run either didn’t report them or gave them a lower severity.</p>
                 <FindingList findings={earlier} issueUrl={issueUrl} />
             </div>}
             <Collapsible title="Review coverage and context">

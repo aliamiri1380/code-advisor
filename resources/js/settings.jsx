@@ -39,7 +39,7 @@ function effectiveLabel(value) {
     return String(value ?? '') || 'None';
 }
 
-export function PolicyForm({ path, scope, settings = {}, policy, profiles = {}, onSaved, editable = true }) {
+export function PolicyForm({ path, scope, settings = {}, policy, profiles = {}, target, defaultBranch, onSaved, editable = true }) {
     const [pending, setPending] = useState(false);
     const [error, setError] = useState('');
     const [saved, setSaved] = useState(false);
@@ -49,6 +49,7 @@ export function PolicyForm({ path, scope, settings = {}, policy, profiles = {}, 
         event.preventDefault();
         const fields = new FormData(event.currentTarget);
         const changes = { locked_fields: (settings.locked_fields ?? []).filter(inheritedLock) };
+        if (fields.has('target') && fields.get('target') !== target) changes.target = fields.get('target');
         for (const key of Object.values(groups).flatMap(Object.keys)) {
             if (!fields.has(key) && !fields.has(`override_${key}`)) continue;
             const value = fields.get(key);
@@ -76,7 +77,9 @@ export function PolicyForm({ path, scope, settings = {}, policy, profiles = {}, 
     const names = [...new Set(['default', ...Object.keys(profiles), ...(settings.ai_profile ? [settings.ai_profile] : [])])];
     return <Panel title="Review settings" description="Defaults inherit from organization to team to repository. Locked settings cannot be changed at a lower scope."
         action={!editable && <Status value="viewer">Read only</Status>}>
-        <form className="form-stack" key={JSON.stringify(settings)} onSubmit={submit}>
+        <form className="form-stack" key={JSON.stringify([settings, target])} onSubmit={submit}>
+            {target !== undefined && <TextInput label="Target branch" name="target" defaultValue={target} maxLength={200} required disabled={!editable}
+                hint={defaultBranch ? `Manual reviews compare against this branch. GitLab default: ${defaultBranch}.` : 'Manual reviews compare against this branch.'} />}
             {Object.entries(groups).map(([group, fields], index) => <Collapsible className="policy-group" key={group} defaultExpanded={index === 0}
                 title={<span><strong>{group}</strong><small>{descriptions[group]}</small></span>}>
                 <div className="settings-grid">

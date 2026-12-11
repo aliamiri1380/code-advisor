@@ -48,6 +48,7 @@ final class AccessTest extends TestCase
             $grant = $this->postJson("$url/members", ['email' => $reviewer->email, 'role' => 'reviewer'])->assertCreated()->json('id');
 
             Bus::fake([RunReview::class]);
+            $this->actingAs($reviewer)->patchJson("$url/settings", ['target' => 'change'])->assertForbidden();
             $run = $this->actingAs($reviewer)->postJson("$url/runs", ['ai' => false, 'security' => true])->assertAccepted()->json('id');
             $this->actingAs($owner)->deleteJson("$url/members/$grant")->assertNoContent();
             $this->app->call([new RunReview($run), 'handle']);

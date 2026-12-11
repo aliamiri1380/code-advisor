@@ -60,6 +60,40 @@ final class WorkspaceTest extends TestCase
         }
     }
 
+    public function test_a_missing_review_target_can_be_corrected_in_repository_settings(): void
+    {
+        [$organization, $repository] = $this->createRepository();
+        $url = "/api/organizations/$organization/repositories/$repository";
+        $git = GitFixture::create();
+        try {
+            $this->artisan('codeadvisor:attach', ['repository' => $repository, 'path' => $git])->assertSuccessful();
+            GitFixture::git($git, 'branch', '-m', 'main', 'release/current');
+            $base = GitFixture::git($git, 'rev-parse', 'release/current');
+            $head = GitFixture::git($git, 'rev-parse', 'change');
+            $stages = ['ai' => false, 'security' => true];
+
+            foreach (['change', null] as $ref) {
+                $this->postJson("$url/runs", $stages + ['head' => $ref])->assertUnprocessable()->assertJsonValidationErrors('target');
+            }
+            $this->assertDatabaseCount('review_runs', 0);
+
+            $this->patchJson("$url/settings", ['target' => 'missing'])->assertUnprocessable()->assertJsonValidationErrors('target');
+            $this->getJson($url)->assertJsonPath('repository.target', 'main');
+            $this->patchJson("$url/settings", ['target' => 'release/current'])->assertOk();
+            $this->getJson($url)->assertJsonPath('repository.target', 'release/current');
+            $this->postJson("$url/runs", $stages + ['head' => 'missing'])->assertUnprocessable()->assertJsonValidationErrors('head');
+
+            foreach (['change', null] as $ref) {
+                $run = $this->postJson("$url/runs", $stages + ['head' => $ref])->assertAccepted()->json('id');
+                $this->assertDatabaseHas('review_runs', [
+                    'id' => $run, 'base_sha' => $base, 'head_sha' => $head, 'status' => 'completed', 'verified' => true,
+                ]);
+            }
+        } finally {
+            GitFixture::remove($git);
+        }
+    }
+
     public function test_disabled_dashboard_delivery_preserves_private_issue_memory(): void
     {
         [$organization, $repository] = $this->createRepository();
