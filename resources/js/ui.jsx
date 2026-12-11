@@ -1,5 +1,5 @@
 import { Alert, Card, Chip, Disclosure, Input, Label, ListBox, Modal, Select, Spinner } from '@heroui/react';
-import { ArrowUpRight, ChevronRight, ScanLine, ShieldCheck } from 'lucide-preact';
+import { ArrowUpRight, ChevronRight, ScanLine } from 'lucide-preact';
 
 const statusLabels = {
     dashboard: 'Dashboard', cli: 'CLI', gitlab_auto: 'GitLab automatic', gitlab_manual: 'GitLab manual',
@@ -21,11 +21,6 @@ export function Status({ value, children, color = statusColors[value] ?? 'defaul
     return <Chip size="sm" variant="soft" color={color} className="status-chip">
         <span className="status-dot" aria-hidden="true" /><Chip.Label>{children ?? label(value)}</Chip.Label>
     </Chip>;
-}
-
-export function Brand({ href }) {
-    const content = <><span className="brand-mark"><ShieldCheck size={20} aria-hidden="true" /></span><span>CodeAdvisor</span></>;
-    return href ? <a className="brand" href={href}>{content}</a> : <div className="brand">{content}</div>;
 }
 
 export function Breadcrumbs({ items }) {
@@ -136,6 +131,10 @@ export function ReviewArtwork() {
             </linearGradient>
         </defs>
         <path fill="url(#review-grid)" d="M42 14h400v220H42z" />
+        <g stroke="url(#review-trace)" opacity=".45">
+            <ellipse cx="248" cy="120" rx="177" ry="82" transform="rotate(-18 248 120)" />
+            <ellipse cx="248" cy="120" rx="180" ry="80" transform="rotate(13 248 120)" strokeDasharray="3 6" />
+        </g>
         <path d="M13 191h89c28 0 46-18 46-47v-13m-5 83h56c38 0 66-25 69-63m52-52h30c32 0 52-19 52-48V24M316 125h69c25 0 40 16 40 39v34M91 64h54c31 0 55 23 55 53" stroke="url(#review-trace)" strokeWidth="1.4" />
         <path d="M70 164h45c36 0 51-19 51-55V88c0-18 15-32 33-32h166m-52 101h23c28 0 40 16 40 40v15" stroke="#8882ff" strokeOpacity=".48" strokeDasharray="4 7" />
         <circle cx="148" cy="131" r="4" fill="#c8beff" /><circle cx="91" cy="64" r="3.5" fill="#a7a1ff" />

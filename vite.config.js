@@ -5,7 +5,7 @@ import tailwindcss from '@tailwindcss/vite';
 
 export default defineConfig({
   plugins: [
-    laravel({ input: ['resources/js/app.jsx'], refresh: true }),
+    laravel({ input: ['resources/js/app.jsx', 'resources/js/landing.jsx'], ssr: 'resources/js/ssr.jsx', refresh: true }),
     tailwindcss(),
   ],
   resolve: {
@@ -19,5 +19,7 @@ export default defineConfig({
       { find: /^react\/jsx-dev-runtime$/, replacement: 'preact/compat/jsx-dev-runtime' },
     ],
   },
+  // Bundle the Inertia React adapter so it also uses the Preact aliases on Node.
+  ssr: { noExternal: true },
   esbuild: { jsx: 'automatic', jsxImportSource: 'preact' },
 });

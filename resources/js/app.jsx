@@ -3,14 +3,16 @@ import { useEffect, useState } from 'preact/hooks';
 import { Button, Card } from '@heroui/react';
 import { ArrowRight, GitMerge, ShieldCheck, Terminal } from 'lucide-preact';
 import { api } from './api';
-import { Brand, Loading, Notice, ReviewArtwork, TextInput } from './ui';
+import { Brand } from './brand';
+import { ThemeSelect } from './theme';
+import { Loading, Notice, ReviewArtwork, TextInput } from './ui';
 import { Workspace } from './workspace';
 import '@fontsource-variable/inter';
 import '@fontsource-variable/space-grotesk';
 import '../css/app.css';
 
 function AuthForm({ onSignIn }) {
-    const [register, setRegister] = useState(false);
+    const [register, setRegister] = useState(() => new URLSearchParams(window.location.search).get('signup') === '1');
     const [pending, setPending] = useState(false);
     const [error, setError] = useState('');
 
@@ -21,6 +23,11 @@ function AuthForm({ onSignIn }) {
         setPending(true);
         try {
             const session = await api(`/session/${register ? 'register' : 'login'}`, { method: 'POST', body });
+            const url = new URL(window.location.href);
+            if (url.searchParams.has('signup')) {
+                url.searchParams.delete('signup');
+                window.history.replaceState(window.history.state, '', url);
+            }
             onSignIn(session.user);
         } catch (failure) {
             setError(failure.message);
@@ -31,7 +38,7 @@ function AuthForm({ onSignIn }) {
 
     return <main className="auth-layout">
         <div className="auth-content">
-            <Brand />
+            <header className="auth-header"><Brand href="/" /><ThemeSelect /></header>
             <Card className="auth-card">
                 <Card.Header><h1>{register ? 'Create your account' : 'Welcome back'}</h1>
                     <p>{register ? 'Set up your workspace and start reviewing code.' : 'Sign in to your code review workspace.'}</p></Card.Header>
@@ -89,7 +96,7 @@ function App() {
     if (user) return <Workspace user={user} error={error} onSignOut={signOut} />;
     if (user === null) return <AuthForm onSignIn={setUser} />;
     return <main className="app-loading">
-        <Brand />
+        <Brand href="/" />
         {error ? <Notice tone="danger">{error}</Notice> : <Loading>Opening workspace…</Loading>}
     </main>;
 }

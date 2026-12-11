@@ -4,11 +4,13 @@ import { BarChart3, FolderGit2, LayoutGrid, LogOut, Menu, Plus, Settings2, Users
 import { AiProviderPanel } from './ai-provider';
 import { Analytics } from './analytics';
 import { api, useResource } from './api';
+import { Brand } from './brand';
 import { useWorkspaceLocation, workspaceUrl } from './navigation';
 import { RepositoryDirectory, ReviewMethods, ScopeOverview, Welcome } from './overview';
 import { Repository } from './repository';
 import { MembersPanel, PolicyForm } from './settings';
-import { Brand, Breadcrumbs, Dialog, EmptyState, Loading, Notice, PageHeader, Panel, renderEscapeDismiss, SelectField, TextInput } from './ui';
+import { ThemeSelect } from './theme';
+import { Breadcrumbs, Dialog, EmptyState, Loading, Notice, PageHeader, Panel, renderEscapeDismiss, SelectField, TextInput } from './ui';
 
 const pages = {
     overview: ['Overview', LayoutGrid], repositories: ['Repositories', FolderGit2],
@@ -185,6 +187,7 @@ export function Workspace({ user, onSignOut, error }) {
                 </div>
                 <Breadcrumbs items={breadcrumbs} />
                 <div className="user-menu">
+                    <ThemeSelect />
                     <Avatar size="sm" className="user-avatar" aria-hidden="true"><Avatar.Fallback>{initials}</Avatar.Fallback></Avatar>
                     <span className="account-name">{user.name}</span>
                     <Button variant="ghost" size="sm" isIconOnly onPress={onSignOut} aria-label="Sign out" title="Sign out"><LogOut size={17} /></Button>

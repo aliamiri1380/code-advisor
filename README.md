@@ -14,6 +14,8 @@ docker compose up -d --build
 
 Open [localhost:8000](http://127.0.0.1:8000). Compose reads `.env`, runs migrations on PostgreSQL 18, and starts the review worker and GitLab scheduler. PostgreSQL data and Laravel storage use named volumes. The PostgreSQL database starts fresh; existing SQLite data stays in its original file.
 
+For a hosted Compose deployment, set `APP_URL` and `ASSET_URL` to the public HTTPS origin. `npm run build` builds both the Vite client assets and the Inertia SSR bundle. After building and migrating, launch the app with `exec node bin/serve-web.mjs` and set `init: true` on the app service. Laravel listens on port `8000`; Inertia SSR runs in the same container on `127.0.0.1:13714`. Set `INERTIA_SSR_ENABLED=true`, `INERTIA_SSR_URL=http://127.0.0.1:13714`, and `INERTIA_SSR_TIMEOUT=2` on that service. Run `php artisan inertia:check-ssr` inside the app container to verify the renderer. The public site is at `/` and the dashboard is at `/workspace`.
+
 ### Without Docker
 
 Requires PHP 8.3+ with Laravel's standard extensions and PDO SQLite or PostgreSQL, Composer 2, Node.js 22.12+, and Git 2.41+. Hosted GitLab connections and custom AI provider URLs require PHP with cURL enabled (libcurl 7.59+). Hosted GitLab connections also require Git with HTTPS support.
@@ -31,7 +33,9 @@ php artisan migrate
 php artisan serve
 ```
 
-In a second terminal, run `php artisan queue:work --timeout=120`. For GitLab discussion synchronization and publication recovery, also run `php artisan schedule:work` locally or configure `php artisan schedule:run` every minute on the host. Open [localhost:8000](http://localhost:8000).
+For server-rendered landing page HTML, run `php artisan inertia:start-ssr` in a second terminal. Open [localhost:8000](http://localhost:8000) for the landing page or [localhost:8000/workspace](http://localhost:8000/workspace) for the dashboard.
+
+Run `php artisan queue:work --timeout=120` to process reviews. For GitLab discussion synchronization and publication recovery, also run `php artisan schedule:work` locally or configure `php artisan schedule:run` every minute on the host.
 
 Use PostgreSQL for the hosted workspace and its Laravel database queue. Create the database and set `DB_CONNECTION=pgsql`, `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER`, and `POSTGRES_PASSWORD` before migration. The local web setup above uses SQLite by default; standalone CLI history also uses SQLite.
 

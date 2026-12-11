@@ -1,0 +1,102 @@
+:root {
+    color-scheme: light;
+    font-family: 'Inter Variable', system-ui, sans-serif;
+    color: var(--foreground);
+    background: var(--background);
+    --heading-font: 'Space Grotesk Variable', 'Inter Variable', system-ui, sans-serif;
+    --background: #f6f7fb;
+    --foreground: #1c2035;
+    --surface: #fff;
+    --surface-secondary: #f7f7fc;
+    --surface-tertiary: #eeeef6;
+    --muted: #60677e;
+    --border: #e1e3ed;
+    --separator: #e9eaf2;
+    --accent: #573dca;
+    --accent-foreground: #fff;
+    --accent-hover: #4831b1;
+    --accent-soft: #eee9ff;
+    --accent-soft-foreground: #4e36ae;
+    --default: #eceef6;
+    --default-soft-foreground: #4d546e;
+    --focus: #6347d4;
+    --field-background: #fff;
+    --field-border: #d9dce9;
+    --field-border-width: 1px;
+    --field-radius: 9px;
+    --field-shadow: none;
+    --success: #21805f;
+    --success-soft: #e5f6ef;
+    --success-soft-foreground: #14583f;
+    --warning-soft: #fff2da;
+    --warning-soft-foreground: #805117;
+    --danger: #b32842;
+    --danger-hover: #972239;
+    --danger-soft: #fcebf0;
+    --danger-soft-foreground: #99223c;
+    --sidebar-surface: #fcfcff;
+    --card-shadow: 0 2px 5px #21274e06, 0 1px 2px #21274e09;
+    --chart-primary: #7656e2;
+    --chart-secondary: #228968;
+}
+
+:root[data-theme="dark"] {
+    color-scheme: dark;
+    --background: #101221;
+    --foreground: #f0eef8;
+    --surface: #191b2e;
+    --surface-secondary: #1e2136;
+    --surface-tertiary: #25283f;
+    --overlay: #22253b;
+    --muted: #afb2cb;
+    --border: #323650;
+    --separator: #2a2d45;
+    --accent: #b39dff;
+    --accent-foreground: #1b1137;
+    --accent-hover: #c9b9ff;
+    --accent-soft: #302750;
+    --accent-soft-foreground: #dcd2ff;
+    --default: #292c44;
+    --default-soft-foreground: #c9cde5;
+    --focus: #b5a1ff;
+    --field-background: #141627;
+    --field-border: #414563;
+    --success: #69dfaf;
+    --success-foreground: #10271f;
+    --success-soft: #15372f;
+    --success-soft-foreground: #a1e9c8;
+    --warning-soft: #423020;
+    --warning-soft-foreground: #f4d197;
+    --danger: #f58fa5;
+    --danger-foreground: #371320;
+    --danger-hover: #ffb0c1;
+    --danger-soft: #462638;
+    --danger-soft-foreground: #ffc1d0;
+    --sidebar-surface: #141627;
+    --card-shadow: 0 2px 6px #0505102e, 0 1px 2px #05051026;
+    --chart-primary: #a88efb;
+    --chart-secondary: #54bc99;
+}
+
+.brand { display: inline-flex; align-items: center; gap: 10px; color: var(--foreground); font: 700 1.25rem/1 var(--heading-font); letter-spacing: -.055em; white-space: nowrap; text-decoration: none; }
+.brand-mark {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 35px;
+    aspect-ratio: 1;
+    border-radius: 11px;
+    color: #fff;
+    background: linear-gradient(145deg, #7759ef, #4d34bf);
+    box-shadow: 0 2px 6px #573dca3b;
+}
+
+.theme-select { flex: none; }
+.theme-select .select__trigger {
+    align-items: center;
+    gap: 5px;
+    min-height: 34px;
+    padding: 4px 24px 4px 8px;
+}
+.theme-select .select__value { font-size: .73rem; font-weight: 600; }
+.theme-select .select__indicator[data-slot="select-default-indicator"] { width: 12px; }
