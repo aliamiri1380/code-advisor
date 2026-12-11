@@ -24,6 +24,8 @@ export function createPortal(children, container) {
     if (container?.ownerDocument === container && typeof container.createElementNS !== 'function') {
         container.createElementNS = (_namespace, tag) => {
             const node = container.createElement(tag);
+            // Preact skips comment nodes when placing siblings; these are collection elements.
+            node.nodeType = 1;
             node.remove ??= () => node.parentNode?.removeChild(node);
             return node;
         };
