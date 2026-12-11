@@ -83,6 +83,34 @@ final class WorkspaceTest extends TestCase
         }
     }
 
+    public function test_a_credential_in_a_large_file_can_be_resolved_on_the_target(): void
+    {
+        [$organization, $repository] = $this->createRepository();
+        $url = "/api/organizations/$organization/repositories/$repository";
+        $git = GitFixture::create();
+        try {
+            GitFixture::git($git, 'branch', '-f', 'main', 'HEAD');
+            $prefix = str_repeat("# Registry settings for the application deployment\n", 3000);
+            $path = $git.'/config.env';
+            file_put_contents($path, $prefix.'GITLAB_TOKEN='.GitFixture::FAKE_SECRET."\n");
+            GitFixture::git($git, 'add', 'config.env');
+            GitFixture::git($git, 'commit', '-qm', 'Add deployment settings');
+            $this->artisan('codeadvisor:attach', ['repository' => $repository, 'path' => $git])->assertSuccessful();
+            $stages = ['ai' => false, 'security' => true];
+            $this->postJson("$url/runs", $stages)->assertAccepted();
+            $this->getJson($url)->assertJsonPath('issues.0.status', 'open')->assertJsonPath('runs.0.result.findings.0.path', 'config.env');
+
+            file_put_contents($path, $prefix);
+            GitFixture::git($git, 'commit', '-qam', 'Remove committed credential');
+            GitFixture::git($git, 'branch', '-f', 'main', 'HEAD');
+            $this->postJson("$url/runs", $stages)->assertAccepted();
+            $this->getJson($url)->assertJsonPath('issues.0.status', 'resolved')
+                ->assertJsonPath('runs.0.result.findings.0.classification', 'resolved');
+        } finally {
+            GitFixture::remove($git);
+        }
+    }
+
     public function test_a_missing_review_target_can_be_corrected_in_repository_settings(): void
     {
         [$organization, $repository] = $this->createRepository();

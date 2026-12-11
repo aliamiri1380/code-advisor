@@ -12,7 +12,7 @@ final class AiReview
     private const CONCURRENCY = 3;
     private const MAX_DISCOVERY_REQUESTS = 12;
     private const MAX_VERIFICATION_REQUESTS = 8;
-    private const MAX_FOLLOWUPS_PER_PASS = 2;
+    private const QUICK_FOLLOWUPS = 2;
     private const MAX_FINDINGS = 40;
     // Leave room for the security scanners within the shared managed sync result limit.
     private const MAX_RESULT_FINDINGS = 50;
@@ -78,7 +78,7 @@ final class AiReview
         $this->contextPending = $previous['contextPending'] ?? 0;
         $this->contextGaps = $previous['contextGaps'] ?? [];
         $index->prepare($git);
-        $lookup = new ContextLookup($git, $head, $index->head['files'], $limit);
+        $lookup = new ContextLookup($git, $result['base'], $head, $index, $limit);
         $this->retrievalMs = self::elapsed($started);
         $build = function (array $changed, array $candidates = []) use ($builder, $git, $head, $index, $history, $limit, $rules): ?array {
             $retrievalStarted = hrtime(true);
@@ -95,6 +95,8 @@ final class AiReview
 
         $discovery = $previous['discovery'] ?? [];
         $verification = $previous['verification'] ?? [];
+        $discoveryContext = $full ? ($previous['discoveryContext'] ?? []) : null;
+        $verificationContext = $full ? ($previous['verificationContext'] ?? []) : null;
         $readBatches = $previous['readBatches'] ?? [];
         $concluded = $previous['concluded'] ?? [];
         $summary = $previous['summary'] ?? '';
@@ -109,12 +111,12 @@ final class AiReview
             }
             $contexts = [];
             foreach ($wave as $id => $changed) {
-                if (($context = $build($changed)) !== null) {
+                if (($context = $discoveryContext[$id]['context'] ?? $build($changed)) !== null) {
                     $contexts[$id] = $context;
                 }
             }
-            [$read, $reviews, $gaps, $attempted] = $this->investigate($contexts, $discoveryDeadline, $lookup, $remaining);
-            $this->rememberWave($discovery, $attempted, $reviews, $gaps, array_diff_key($wave, $contexts), $full);
+            [$read, $reviews, $gaps, $failed] = $this->investigate($contexts, $discoveryDeadline, $lookup, $remaining, $discoveryContext);
+            $this->rememberWave($discovery, $failed, $reviews, $gaps, array_diff_key($wave, $contexts), $discoveryContext);
             if ($read === [] && $readBatches === [] && ! $full) {
                 break;
             }
@@ -136,7 +138,7 @@ final class AiReview
         $checked = $previous['checked'] ?? 0;
         $more = $full && self::unfinished($batches, $discovery) !== [];
         if (! $more) {
-            [$confirmed, $processed, $more] = $this->verify($batches, $candidates, $limit, $build, $lookup, $evidence, $verification, $full);
+            [$confirmed, $processed, $more] = $this->verify($batches, $candidates, $limit, $build, $lookup, $evidence, $verification, $verificationContext);
             $findings += $confirmed;
             $checked += $processed;
         }
@@ -201,9 +203,10 @@ final class AiReview
         ] + $stats;
 
         if ($full) {
-            $advanced = $discovery !== ($previous['discovery'] ?? []) || $verification !== ($previous['verification'] ?? []);
+            $advanced = $discovery !== ($previous['discovery'] ?? []) || $verification !== ($previous['verification'] ?? [])
+                || $discoveryContext !== ($previous['discoveryContext'] ?? []) || $verificationContext !== ($previous['verificationContext'] ?? []);
             $progress['pending'] = $more && $advanced && ! $this->stopped;
-            $progress['ai'] = compact('discovery', 'verification', 'readBatches', 'concluded', 'summary', 'reported',
+            $progress['ai'] = compact('discovery', 'verification', 'discoveryContext', 'verificationContext', 'readBatches', 'concluded', 'summary', 'reported',
                 'candidates', 'evidence', 'findings', 'checked', 'model', 'usage', 'latency', 'error', 'stats') + [
                 'references' => $this->references, 'historyUsed' => $this->historyUsed,
                 'contextPending' => $this->contextPending, 'contextGaps' => $this->contextGaps,
@@ -213,8 +216,9 @@ final class AiReview
         return $result;
     }
 
-    private function verify(array $batches, array $candidates, int $limit, Closure $build, ContextLookup $lookup, array $evidence, array &$attempts, bool $full): array
+    private function verify(array $batches, array $candidates, int $limit, Closure $build, ContextLookup $lookup, array $evidence, array &$attempts, ?array &$continuations): array
     {
+        $full = $continuations !== null;
         uasort($candidates, fn ($a, $b) => self::SEVERITY_ORDER[$a[1]['severity']] <=> self::SEVERITY_ORDER[$b[1]['severity']]);
         $byBatch = [];
         foreach ($full ? $candidates : array_slice($candidates, 0, self::MAX_FINDINGS) as [$id, $finding]) {
@@ -251,6 +255,10 @@ final class AiReview
             }
             $contexts = [];
             foreach ($wave as $key => [$id, $rows]) {
+                if (isset($continuations[$key])) {
+                    $contexts[$key] = $continuations[$key]['context'];
+                    continue;
+                }
                 $context = $build($batches[$id], $rows);
                 if ($context === null) {
                     continue;
@@ -266,8 +274,8 @@ final class AiReview
                     $contexts[$key] = $context;
                 }
             }
-            [, $reviews, $gaps, $attempted] = $this->investigate($contexts, $this->deadline, $lookup, $remaining);
-            $this->rememberWave($attempts, $attempted, $reviews, $gaps, array_diff_key($wave, $contexts), $full);
+            [, $reviews, $gaps, $failed] = $this->investigate($contexts, $this->deadline, $lookup, $remaining, $continuations);
+            $this->rememberWave($attempts, $failed, $reviews, $gaps, array_diff_key($wave, $contexts), $continuations);
             foreach ($reviews as $key => $review) {
                 $context = $contexts[$key];
                 if (isset($review['confirmed_candidates'])) {
@@ -303,9 +311,7 @@ final class AiReview
         }
         $offset = 0;
         while ($offset < count($plans) && ! $this->stopped) {
-            $calls = $this->callsLeft($verify);
-            // Full reviews reserve room for each batch's follow-ups, moving later batches to another slice if needed.
-            $size = min(self::CONCURRENCY, $full ? intdiv($calls, 1 + self::MAX_FOLLOWUPS_PER_PASS) : $calls);
+            $size = min(self::CONCURRENCY, $this->callsLeft($verify));
             if ($size === 0) {
                 break;
             }
@@ -315,64 +321,90 @@ final class AiReview
         }
     }
 
-    private function rememberWave(array &$attempts, array $called, array $reviews, array $gaps, array $unbuildable, bool $full): void
+    private function rememberWave(array &$attempts, array $failed, array $reviews, array $gaps, array $unbuildable, ?array &$continuations): void
     {
-        if ($full) {
-            foreach ($unbuildable as $key => $_) {
+        if ($continuations !== null) {
+            foreach ($unbuildable + $reviews as $key => $_) {
                 $attempts[$key] = self::MAX_BATCH_ATTEMPTS;
             }
-            foreach ($called as $key => $_) {
-                $attempts[$key] = isset($reviews[$key]) ? self::MAX_BATCH_ATTEMPTS : ($attempts[$key] ?? 0) + 1;
+            foreach ($failed as $key => $_) {
+                $attempts[$key] = ($attempts[$key] ?? 0) + 1;
             }
-            $gaps = array_intersect_key($gaps, array_filter($attempts, fn (int $count) => $count === self::MAX_BATCH_ATTEMPTS));
+            $done = array_filter($attempts, fn (int $count) => $count === self::MAX_BATCH_ATTEMPTS);
+            $continuations = array_diff_key($continuations, $done);
+            $gaps = array_intersect_key($gaps, $done);
         }
         $this->contextPending += count($gaps);
         $this->contextGaps = array_slice($this->contextGaps + array_fill_keys($gaps, true), 0, 50, true);
     }
 
     /** Count a diff as read once. Only a final answer can propose or confirm findings. */
-    private function investigate(array &$contexts, int $deadline, ContextLookup $lookup, int $reservedCalls): array
+    private function investigate(array &$contexts, int $deadline, ContextLookup $lookup, int $reservedCalls, ?array &$continuations): array
     {
+        $full = $continuations !== null;
         $next = $contexts;
-        $read = $finished = $seen = $queued = $gaps = $attempted = [];
-        for ($round = 0; $next !== []; $round++) {
+        $state = array_intersect_key($continuations ?? [], $contexts);
+        $read = $finished = $gaps = $failed = $retry = [];
+        for ($round = 0; $next !== [] && hrtime(true) < $deadline; $round++) {
             $verify = reset($next)['review_pass'] === 'verify';
-            $atFollowUpLimit = $round >= self::MAX_FOLLOWUPS_PER_PASS;
+            $calls = $this->callsLeft($verify);
+            if ($calls === 0) {
+                break;
+            }
+            $atFollowUpLimit = $round >= self::QUICK_FOLLOWUPS;
             $limitReason = $atFollowUpLimit ? 'The batch follow-up limit was reached' : 'The pass request budget ran out of room for another lookup';
             // Give every scheduled batch an initial call before spending its slot on a lookup.
-            $spare = max(0, $this->callsLeft($verify) - count($next) - $reservedCalls);
-            foreach ($next as $key => $context) {
-                if ($context['can_request_context']) {
-                    $next[$key]['can_request_context'] = ! $atFollowUpLimit && $spare-- > 0;
+            $spare = max(0, $calls - count($next) - $reservedCalls);
+            $sending = [];
+            foreach (array_slice($next, 0, $calls, true) as $key => $context) {
+                if (hrtime(true) >= $deadline) {
+                    break;
+                }
+                if (isset($state[$key]['notes'])) {
+                    $next[$key] = $context = $this->readRequestedContext($context, $state[$key], $lookup, $full);
+                }
+                if (! $full && $context['can_request_context']) {
+                    $context['can_request_context'] = ! $atFollowUpLimit && $spare-- > 0;
+                }
+                $sending[$key] = $context;
+            }
+            $contexts = array_replace($contexts, $sending);
+            $called = [];
+            $responses = $this->request($sending, $deadline, $called, $state);
+            if ($called === []) {
+                break;
+            }
+            $next = array_diff_key($next, $called);
+            foreach (array_diff_key($called, $responses) as $key => $_) {
+                $failed[$key] = true;
+                if (isset($state[$key])) {
+                    $retry[$key] = $sending[$key];
+                    $gaps[$key] = $state[$key]['gap'] ?? 'A follow-up call did not finish.';
                 }
             }
-            $contexts = array_replace($contexts, $next);
-            $responses = $this->request($next, $deadline, $attempted, followUp: $round > 0);
-            if ($round === 0) {
-                $read = array_keys($responses);
-            } else {
-                foreach (array_keys(array_diff_key($next, $responses)) as $key) {
-                    $gaps[$key] ??= 'A follow-up call did not finish.';
-                }
-            }
-            $next = [];
             foreach ($responses as $key => $response) {
-                $context = $contexts[$key];
+                $read[$key] = true;
+                $context = $sending[$key];
                 $asked = isset($response['context_request']) && $response['context_request'] !== [];
                 if ($asked) {
-                    $queued[$key][] = $response['context_request'];
+                    $state[$key]['queue'][] = $response['context_request'];
                 }
-                if (! $context['can_request_context'] && ! empty($queued[$key])) {
-                    $gaps[$key] ??= $limitReason.' before reading '.self::lookupLabel($queued[$key][0]).'.';
+                $queued = ! empty($state[$key]['queue']);
+                $gap = $state[$key]['gap'] ?? null;
+                if (! $context['can_request_context'] && $queued) {
+                    $gap ??= $limitReason.' before reading '.self::lookupLabel($state[$key]['queue'][0]).'.';
                 }
-                if (! $asked && (empty($queued[$key]) || ! $context['can_request_context'])) {
+                if (! $asked && (! $queued || ! $context['can_request_context'])) {
                     if (($response['context_incomplete'] ?? false) === true) {
                         if (! $context['can_request_context']) {
-                            $gaps[$key] ??= $limitReason.'.';
+                            $gap ??= $limitReason.'.';
                         }
                         $reason = str_replace(["\n", "\t"], ' ', ReviewText::clean($response['missing_evidence'] ?? null, 160));
                         $detail = $reason === '' ? 'The model did not specify what evidence it needed.' : 'Missing evidence (model): '.$reason;
-                        $gaps[$key] = trim(($gaps[$key] ?? '').' '.$detail);
+                        $gap = trim(($gap ?? '').' '.$detail);
+                    }
+                    if ($gap !== null) {
+                        $gaps[$key] = $gap;
                     }
                     if (! empty($response['notes'])) {
                         $contexts[$key]['evidence_notes'] = ContextLookup::notes($context, $response['notes']);
@@ -381,48 +413,81 @@ final class AiReview
                     continue;
                 }
                 if (! $context['can_request_context']) {
-                    continue;
-                }
-                if (hrtime(true) >= $deadline) {
-                    $gaps[$key] ??= 'The review deadline expired before a requested read.';
-                    continue;
-                }
-                $request = array_shift($queued[$key]);
-                $notes = $response['notes'] ?? [];
-                $reason = 'The lookup request was invalid.';
-                if (is_array($request)) {
-                    ksort($request);
-                    $id = ReviewPrompt::encode($request);
-                    $label = self::lookupLabel($request);
-                    $reason = 'Repeated lookup: '.$label.'.';
-                    if (! isset($seen[$key][$id])) {
-                        $seen[$key][$id] = true;
-                        $reason = 'Could not supply '.$label.' from the pinned source.';
-                        $started = hrtime(true);
-                        try {
-                            $remaining = null;
-                            $failureReason = null;
-                            $followUp = $lookup->followUp($context, $request, $notes, $remaining, $failureReason);
-                            if ($followUp !== null) {
-                                if ($remaining !== null) {
-                                    array_unshift($queued[$key], $remaining);
-                                }
-                                $next[$key] = $followUp;
-                                continue;
-                            }
-                            $reason = 'Requested source '.$label.' '.$failureReason.'.';
-                        } catch (RuntimeException $failure) {
-                            $this->error ??= ReviewText::clean($failure->getMessage(), 300);
-                        } finally {
-                            $this->retrievalMs += self::elapsed($started);
-                        }
+                    $failed[$key] = true;
+                    $gaps[$key] = $gap;
+                    if ($full) {
+                        $retry[$key] = $context;
+                        $state[$key]['queue'] = [];
                     }
+                    continue;
                 }
-                $gaps[$key] = $reason;
-                $next[$key] = $lookup->finishWithAvailable($context, $notes, $reason);
+                $state[$key]['notes'] = ContextLookup::notes($context, $response['notes'] ?? []);
+                $next[$key] = $context;
             }
         }
-        return [$read, $finished, $gaps, $attempted];
+
+        if ($full) {
+            $continuations = array_diff_key($continuations, $contexts);
+            foreach (array_intersect_key($next + $retry, $state) as $key => $context) {
+                $continuations[$key] = ['context' => $context] + $state[$key];
+            }
+        } else {
+            foreach (array_intersect_key($next, $state) as $key => $_) {
+                $gaps[$key] ??= $state[$key]['gap'] ?? 'The review deadline expired before a requested follow-up.';
+            }
+        }
+
+        return [array_keys($read), $finished, $gaps, $failed];
+    }
+
+    private function readRequestedContext(array $context, array &$state, ContextLookup $lookup, bool $full): array
+    {
+        $request = array_shift($state['queue']);
+        $notes = $state['notes'];
+        unset($state['notes']);
+        $reason = 'The lookup request was invalid.';
+        $repeated = false;
+        if (is_array($request)) {
+            $request = array_intersect_key($request, array_fill_keys(['path', 'symbol', 'start_line', 'end_line', 'snapshot', 'from_path'], true));
+            ksort($request);
+            $id = hash('sha256', ReviewPrompt::encode($request));
+            $label = self::lookupLabel($request);
+            $reason = 'Repeated lookup: '.$label.'.';
+            $repeated = isset($state['seen'][$id]);
+            if (! $repeated) {
+                $state['seen'][$id] = true;
+                $reason = 'Could not supply '.$label.' from the pinned source.';
+                $started = hrtime(true);
+                try {
+                    $followUp = $lookup->followUp($context, $request, $notes, $remaining, $failureReason);
+                    if ($followUp === null) {
+                        $reason = 'Requested source '.$label.' '.$failureReason.'.';
+                    } else {
+                        $excerpt = hash('sha256', ReviewPrompt::encode($followUp['references'][0]));
+                        if (! isset($state['supplied'][$excerpt])) {
+                            $state['supplied'][$excerpt] = true;
+                            unset($state['gap']);
+                            if ($remaining !== null) {
+                                array_unshift($state['queue'], $remaining);
+                            }
+
+                            return $followUp;
+                        }
+                        $repeated = true;
+                        $reason = 'Repeated lookup: '.$label.'.';
+                    }
+                } catch (RuntimeException $failure) {
+                    $this->error ??= ReviewText::clean($failure->getMessage(), 300);
+                } finally {
+                    $this->retrievalMs += self::elapsed($started);
+                }
+            }
+        }
+        // A full review can correct a failed request, but should not loop on a repeated read.
+        $canCorrect = $full && ! $repeated && $state['queue'] === [] && ! isset($state['gap']);
+        $state['gap'] = $reason;
+
+        return $lookup->withUnavailableContext($context, $notes, $reason, $canCorrect);
     }
 
     private static function lookupLabel(mixed $request): string
@@ -439,7 +504,7 @@ final class AiReview
             }
         }
 
-        return $label;
+        return ($request['snapshot'] ?? null) === 'base' ? $label.' (base)' : $label;
     }
 
     private function callsLeft(bool $verify): int
@@ -448,7 +513,7 @@ final class AiReview
             : self::MAX_DISCOVERY_REQUESTS - ($this->requests - $this->verificationRequests);
     }
 
-    private function request(array $contexts, int $deadline, array &$attempted, bool $followUp = false): array
+    private function request(array $contexts, int $deadline, array &$attempted, array $investigations): array
     {
         if ($contexts === [] || hrtime(true) >= $deadline) {
             return [];
@@ -475,7 +540,7 @@ final class AiReview
             }
             $this->requests++;
             $this->verificationRequests += (int) $verify;
-            $this->followups += (int) $followUp;
+            $this->followups += (int) isset($investigations[$key]);
             $this->inputBytes = max($this->inputBytes, $bytes);
             try {
                 $pending[$key] = $this->reviewer instanceof ConcurrentAiReviewer

@@ -7,6 +7,8 @@ use Symfony\Component\Process\Process;
 
 final class GitRepository
 {
+    private const MAX_TEXT_ROW_BYTES = 1024 * 1024;
+
     public readonly string $directory;
 
     public function __construct(string $directory)
@@ -136,14 +138,36 @@ final class GitRepository
 
     public function patch(string $base, string $head, string $path): string
     {
+        return $this->output(...self::patchArguments($base, $head, $path, 3));
+    }
+
+    /** Stream a text patch without retaining the full diff or its context lines. */
+    public function patchRows(string $base, string $head, string $path): iterable
+    {
+        $process = self::processAt($this->directory, ...self::patchArguments($base, $head, $path, 0));
+        foreach (self::textRows($process) as $row) {
+            if (str_starts_with($row, 'Binary files ')) {
+                throw new RuntimeException('The Git patch contains binary data.');
+            }
+            yield $row;
+        }
+    }
+
+    private static function patchArguments(string $base, string $head, string $path, int $context): array
+    {
         // A file can be replaced by a directory (or vice versa) between snapshots.
-        return $this->output('--no-literal-pathspecs', '--attr-source='.$head, 'diff', '--no-ext-diff', '--no-textconv', '--no-color',
-            '--unified=3', $base, $head, '--', ':(top,literal)'.$path, ':(top,literal,exclude)'.$path.'/');
+        return ['--no-literal-pathspecs', '--attr-source='.$head, 'diff', '--no-ext-diff', '--no-textconv', '--no-color',
+            '--unified='.$context, $base, $head, '--', ':(top,literal)'.$path, ':(top,literal,exclude)'.$path.'/'];
     }
 
     public function blob(string $commit, string $path): string
     {
         return $this->output('cat-file', 'blob', $commit.':'.$path);
+    }
+
+    public function blobRows(string $commit, string $path): iterable
+    {
+        return self::textRows(self::processAt($this->directory, 'cat-file', 'blob', $commit.':'.$path));
     }
 
     public function blobs(array $ids): iterable
@@ -200,6 +224,38 @@ final class GitRepository
         return $process->getOutput();
     }
 
+    private static function textRows(Process $process): iterable
+    {
+        $process->start();
+        $tail = '';
+        try {
+            foreach ($process->getIterator(Process::ITER_SKIP_ERR) as $chunk) {
+                $rows = explode("\n", $tail.$chunk);
+                $tail = self::scanRow(array_pop($rows));
+                foreach ($rows as $row) {
+                    yield self::scanRow($row);
+                }
+            }
+            if (! $process->isSuccessful()) {
+                throw new RuntimeException('Git could not read the requested snapshot.');
+            }
+            if ($tail !== '') {
+                yield $tail;
+            }
+        } finally {
+            $process->stop(0);
+        }
+    }
+
+    private static function scanRow(string $row): string
+    {
+        if (strlen($row) > self::MAX_TEXT_ROW_BYTES || str_contains($row, "\0")) {
+            throw new RuntimeException('The Git output contains binary data or an oversized line.');
+        }
+
+        return $row;
+    }
+
     private function git(string ...$arguments): Process
     {
         return self::runAt($this->directory, ...$arguments);
@@ -207,14 +263,19 @@ final class GitRepository
 
     private static function runAt(string $directory, string ...$arguments): Process
     {
-        $process = new Process(
+        $process = self::processAt($directory, ...$arguments);
+        $process->run();
+
+        return $process;
+    }
+
+    private static function processAt(string $directory, string ...$arguments): Process
+    {
+        return new Process(
             ['git', '--no-pager', '--literal-pathspecs', '-c', 'diff.renames=false', ...$arguments],
             $directory,
             ['GIT_OPTIONAL_LOCKS' => '0', 'GIT_NO_REPLACE_OBJECTS' => '1', 'GIT_TERMINAL_PROMPT' => '0'],
             timeout: 15,
         );
-        $process->run();
-
-        return $process;
     }
 }

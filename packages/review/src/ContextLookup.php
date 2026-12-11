@@ -4,10 +4,13 @@ namespace CodeAdvisor\Review;
 
 final class ContextLookup
 {
+    private array $modulePaths = [];
+
     public function __construct(
         private readonly GitRepository $git,
+        private readonly string $base,
         private readonly string $head,
-        private readonly array $files,
+        private readonly ReviewIndex $index,
         private readonly int $limit,
     ) {}
 
@@ -17,10 +20,14 @@ final class ContextLookup
         $remaining = null;
         $failure = 'could not be read as text from the pinned source';
         $path = $request['path'] ?? null;
+        $importer = $request['from_path'] ?? null;
         $symbol = $request['symbol'] ?? null;
         $start = $request['start_line'] ?? null;
         $end = $request['end_line'] ?? null;
-        if (($path === null && $symbol === null) || ($path !== null && (! is_string($path) || ! ContextBuilder::usablePath($path)))
+        $snapshot = $request['snapshot'] ?? 'head';
+        if (! in_array($snapshot, ['base', 'head'], true)
+            || ($path === null && $symbol === null) || ($path !== null && (! is_string($path) || ! ContextBuilder::usablePath($path)))
+            || ($importer !== null && ($path === null || ! is_string($importer) || ! ContextBuilder::usablePath($importer)))
             || ($symbol !== null && (! is_string($symbol) || ! preg_match('/\A[A-Za-z_$][A-Za-z0-9_$.:\\\\]{0,127}\z/', $symbol)))
             || ($start !== null && (! is_int($start) || $start < 1 || $path === null || $symbol !== null))
             || ($end !== null && (! is_int($end) || $start === null || $end < $start))) {
@@ -28,26 +35,39 @@ final class ContextLookup
 
             return null;
         }
-        if ($path !== null && ! isset($this->files[$path])) {
-            $failure = 'was not found in the pinned source';
+        [$commit, $files] = $snapshot === 'base' ? [$this->base, $this->index->base['files']] : [$this->head, $this->index->head['files']];
+        $revision = $snapshot === 'base' ? ['snapshot' => 'base'] : [];
+        if ($path !== null && ! isset($files[$path])) {
+            if ($importer !== null && ! isset($files[$importer])) {
+                $failure = 'could not be resolved because the importing file was not found in that snapshot';
 
-            return null;
+                return null;
+            }
+            $resolver = $this->modulePaths[$snapshot] ??= new TypeScriptPaths($this->git, $commit, $files);
+            $matches = $resolver->resolve($path, $importer === null ? array_column($context['changed'], 'path') : [$importer]);
+            if (count($matches) !== 1) {
+                $failure = $matches === [] ? 'was not found in the pinned source' : 'matches different files; specify the importing file as from_path';
+
+                return null;
+            }
+            $path = $matches[0];
         }
 
+        unset($context['unavailable_context']);
         $next = $this->compact($context, self::notes($context, $notes));
         $available = $this->limit - ContextBuilder::bytes($next);
-        $paths = $path !== null ? [$path] : $this->git->referencePaths($this->head, [$symbol]);
+        $paths = $path !== null ? [$path] : $this->git->referencePaths($commit, [$symbol]);
         $fallback = null;
         $reads = 0;
         foreach ($paths as $candidate) {
-            $file = $this->files[$candidate] ?? null;
+            $file = $files[$candidate] ?? null;
             if (! $file || $file['bytes'] > ReviewEngine::MAX_AI_FILE_BYTES) {
                 continue;
             }
             if (++$reads > 8) {
                 break;
             }
-            $text = $this->git->blob($this->head, $candidate);
+            $text = $this->git->blob($commit, $candidate);
             if ($text === '' || ! mb_check_encoding($text, 'UTF-8') || str_contains($text, "\0") || str_contains($text, 'PRIVATE KEY-----')) {
                 continue;
             }
@@ -82,7 +102,7 @@ final class ContextLookup
 
                 continue;
             }
-            $entry = ['path' => $candidate, 'start_line' => $first, 'text' => ''];
+            $entry = ['path' => $candidate, 'start_line' => $first, 'text' => ''] + $revision;
             $left = $available - ContextBuilder::bytes($entry) - 1;
             $rows = [];
             for ($line = $first; $line <= $last && count($rows) < 500; $line++) {
@@ -104,7 +124,7 @@ final class ContextLookup
             if ($path !== null || $definition) {
                 $fallback = $entry;
                 if ($end !== null && $line <= $last) {
-                    $remaining = ['path' => $candidate, 'start_line' => $line, 'end_line' => $last];
+                    $remaining = ['path' => $candidate, 'start_line' => $line, 'end_line' => $last] + $revision;
                 }
                 break;
             }
@@ -129,9 +149,9 @@ final class ContextLookup
         return $this->fill($next, [...$discovery['references'], ...$context['references']], $context['history']);
     }
 
-    public function finishWithAvailable(array $context, mixed $notes, string $reason): array
+    public function withUnavailableContext(array $context, mixed $notes, string $reason, bool $canCorrect): array
     {
-        $context['can_request_context'] = false;
+        $context['can_request_context'] = $canCorrect;
         $context['unavailable_context'] = ReviewText::clean($reason, 200);
         $next = $this->compact($context, self::notes($context, $notes));
 
@@ -142,15 +162,20 @@ final class ContextLookup
     {
         $notes = [];
         if (is_array($proposed) && $proposed !== []) {
-            $source = ContextBuilder::sourceLines($context);
+            $source = [];
             foreach (array_slice($proposed, 0, 4) as $item) {
                 if (! is_array($item) || ! is_string($path = $item['path'] ?? null) || ! is_int($line = $item['line'] ?? null)) {
                     continue;
                 }
+                $snapshot = $item['snapshot'] ?? 'head';
+                if (! in_array($snapshot, ['base', 'head'], true)) {
+                    continue;
+                }
+                $source[$snapshot] ??= ContextBuilder::sourceLines($context, $snapshot);
                 $evidence = ReviewText::clean($item['evidence'] ?? null, 200);
                 $note = ReviewText::clean($item['note'] ?? null, 200);
-                if ($note !== '' && $evidence !== '' && str_contains($source[$path][$line] ?? '', $evidence)) {
-                    $notes[] = compact('path', 'line', 'evidence', 'note');
+                if ($note !== '' && $evidence !== '' && str_contains($source[$snapshot][$path][$line] ?? '', $evidence)) {
+                    $notes[] = compact('path', 'line', 'evidence', 'note') + ($snapshot === 'base' ? ['snapshot' => 'base'] : []);
                 }
             }
         }
@@ -171,7 +196,7 @@ final class ContextLookup
                 continue;
             }
             foreach ($previous as $ref) {
-                if ($ref['path'] !== $path) {
+                if ($ref['path'] !== $path || ($ref['snapshot'] ?? 'head') !== 'head') {
                     continue;
                 }
                 $row = explode("\n", $ref['text'])[$line - $ref['start_line']] ?? null;

@@ -75,6 +75,36 @@ final class ReviewEngineTest extends TestCase
         self::assertSame('gitlab-token', $result['findings'][0]['rule']);
     }
 
+    public function test_full_security_scan_checks_large_text_files_and_resumes_at_later_paths(): void
+    {
+        $git = new GitRepository($this->repository);
+        $base = $git->commit('HEAD');
+        $prefix = str_repeat("# Existing package metadata and registry configuration\n", 3000);
+        file_put_contents($this->repository.'/a-large.env', $prefix.'GITLAB_TOKEN='.GitFixture::FAKE_SECRET."\n");
+        for ($number = 1; $number <= 100; $number++) {
+            file_put_contents($this->repository.'/file-'.$number.'.txt', "Changed text\n");
+        }
+        file_put_contents($this->repository.'/z-last.txt', "NODE_TLS_REJECT_UNAUTHORIZED=0\n");
+        GitFixture::git($this->repository, 'add', '.');
+        GitFixture::git($this->repository, 'commit', '-qm', 'Change text files');
+
+        $engine = new ReviewEngine();
+        $progress = [];
+        $first = $engine->review($git, $base, ai: false, security: true, pinnedBase: true, progress: $progress);
+        self::assertSame(['a-large.env'], array_column($first['findings'], 'path'));
+        self::assertSame('partial', $first['stages']['security']);
+        self::assertTrue($progress['pending']);
+
+        $progress = json_decode(json_encode($progress, JSON_THROW_ON_ERROR), true, flags: JSON_THROW_ON_ERROR);
+        $second = $engine->review($git, $base, ai: false, security: true, pinnedBase: true, progress: $progress);
+        self::assertFalse($progress['pending']);
+        self::assertSame('completed', $second['stages']['security']);
+        self::assertSame(0, $second['context']['omitted']);
+        self::assertSame(['a-large.env', 'z-last.txt'], array_column($second['findings'], 'path'));
+        self::assertSame([3001, 1], array_column($second['findings'], 'line'));
+        self::assertStringNotContainsString(GitFixture::FAKE_SECRET, json_encode($second, JSON_THROW_ON_ERROR));
+    }
+
     public function test_review_uses_committed_attributes_for_diffs_and_references(): void
     {
         file_put_contents($this->repository.'/.gitattributes', "example.env -diff\nreceipt.php -diff\n");
@@ -351,6 +381,68 @@ final class ReviewEngineTest extends TestCase
         self::assertSame(36, $result['context']['ai_requests']);
     }
 
+    public function test_full_review_resumes_requested_context_in_discovery_and_verification(): void
+    {
+        foreach (['discover' => 12, 'verify' => 8] as $pass => $count) {
+            foreach (range(1, $count) as $number) {
+                file_put_contents($this->repository."/$pass-$number.txt", "Receipt contract $pass $number\n");
+            }
+        }
+        GitFixture::git($this->repository, 'add', '.');
+        GitFixture::git($this->repository, 'commit', '-qm', 'Add existing receipt contracts');
+        $git = new GitRepository($this->repository);
+        $base = $git->commit('HEAD');
+        file_put_contents($this->repository.'/Checkout.php', "<?php\nclass Checkout { public function total(): int { return -1; } }\n");
+        GitFixture::git($this->repository, 'commit', '-qam', 'Change the receipt total');
+
+        $reviewer = new class implements AiReviewer
+        {
+            public array $calls = ['discover' => 0, 'verify' => 0];
+
+            public function review(array $context): array
+            {
+                $pass = $context['review_pass'];
+                $turn = $this->calls[$pass]++;
+                if ($turn > 0) {
+                    TestCase::assertSame("$pass-$turn.txt", $context['references'][0]['path']);
+                    TestCase::assertSame("Receipt contract $pass $turn", $context['references'][0]['text']);
+                }
+                $response = ['summary' => 'Checked the receipt.', 'findings' => []];
+                if ($turn < ($pass === 'verify' ? 8 : 12)) {
+                    return $context['can_request_context']
+                        ? $response + ['context_request' => ['path' => $pass.'-'.($turn + 1).'.txt']]
+                        : $response + ['context_incomplete' => true, 'missing_evidence' => 'Need another receipt contract.'];
+                }
+                if ($pass === 'verify') {
+                    return $response + ['confirmed_candidates' => [1]];
+                }
+
+                return array_replace($response, ['findings' => [[
+                    'path' => 'Checkout.php', 'line' => 2, 'evidence' => 'return -1;', 'severity' => 'high',
+                    'title' => 'Negative receipt total', 'description' => 'Receipts print a negative total instead of the amount charged.',
+                ]]]);
+            }
+        };
+
+        $progress = [];
+        for ($slice = 0; $slice < 5; $slice++) {
+            $before = $reviewer->calls;
+            $result = (new ReviewEngine($reviewer))->review($git, $base, pinnedBase: true, progress: $progress);
+            self::assertLessThanOrEqual(12, $reviewer->calls['discover'] - $before['discover']);
+            self::assertLessThanOrEqual(8, $reviewer->calls['verify'] - $before['verify']);
+            if (! $progress['pending']) {
+                break;
+            }
+            $progress = json_decode(json_encode($progress, JSON_THROW_ON_ERROR), true, flags: JSON_THROW_ON_ERROR);
+        }
+
+        self::assertFalse($progress['pending']);
+        self::assertSame('completed', $result['stages']['ai']);
+        self::assertSame(20, $result['context']['context_followups']);
+        self::assertSame(0, $result['context']['context_pending']);
+        self::assertSame(['Negative receipt total'], array_column($result['findings'], 'title'));
+    }
+
     #[TestWith([[2, 2], 'completed'])]
     #[TestWith([[2, 3], 'partial'])]
     public function test_verification_returns_original_candidates_only_by_valid_number(array $numbers, string $stage): void
@@ -568,6 +660,117 @@ final class ReviewEngineTest extends TestCase
         self::assertSame(3, $result['context']['context_followups']);
         self::assertSame(0, $result['context']['context_pending']);
         self::assertSame(50, $result['usage']['input_tokens']);
+    }
+
+    public function test_baseline_source_supports_comparison_but_cannot_be_cited_as_head(): void
+    {
+        $contract = $this->repository.'/legacy-contract.txt';
+        file_put_contents($contract, "Minimum receipt total: 1\n");
+        GitFixture::git($this->repository, 'add', 'legacy-contract.txt');
+        GitFixture::git($this->repository, 'commit', '-qm', 'Record the existing receipt contract');
+        $base = GitFixture::git($this->repository, 'rev-parse', 'HEAD');
+        GitFixture::git($this->repository, 'rm', 'legacy-contract.txt');
+        file_put_contents($this->repository.'/Checkout.php', "<?php\nclass Checkout { public function total(): int { return -1; } }\n");
+        GitFixture::git($this->repository, 'commit', '-qam', 'Change total and remove the old contract');
+        file_put_contents($contract, "Dirty contract: 99\n");
+        $reviewer = new class implements AiReviewer
+        {
+            public function review(array $context): array
+            {
+                $response = ['summary' => 'Checked the change in receipt behavior.', 'findings' => []];
+                $reference = ['path' => 'legacy-contract.txt', 'start_line' => 1, 'text' => 'Minimum receipt total: 1', 'snapshot' => 'base'];
+                $note = ['path' => 'legacy-contract.txt', 'line' => 1, 'evidence' => 'Minimum receipt total: 1',
+                    'note' => 'The previous contract disallowed negative totals.', 'snapshot' => 'base'];
+                if ($context['review_pass'] === 'verify') {
+                    TestCase::assertContains($reference, $context['references']);
+                    TestCase::assertSame([$note], $context['evidence_notes']);
+                    TestCase::assertSame(['Checkout.php'], array_column($context['candidates'], 'path'));
+
+                    return $response + ['confirmed_candidates' => [1]];
+                }
+                if (! isset($context['evidence_notes'])) {
+                    return $response + ['context_request' => ['path' => 'legacy-contract.txt', 'snapshot' => 'base', 'start_line' => 1, 'end_line' => 1]];
+                }
+                TestCase::assertSame($reference, $context['references'][0] ?? null);
+                $finding = ['title' => 'Receipts can show negative totals', 'description' => 'The checkout now returns a negative receipt total.',
+                    'severity' => 'medium', 'path' => 'Checkout.php', 'line' => 2, 'evidence' => 'return -1;'];
+
+                return array_replace($response, ['findings' => [$finding, array_replace($finding, [
+                    'path' => 'legacy-contract.txt', 'line' => 1, 'evidence' => 'Minimum receipt total: 1',
+                ])], 'notes' => [$note]]);
+            }
+        };
+
+        $result = (new ReviewEngine($reviewer))->review(new GitRepository($this->repository), $base, pinnedBase: true);
+
+        self::assertSame('completed', $result['stages']['ai']);
+        self::assertSame(['Checkout.php'], array_column($result['findings'], 'path'));
+    }
+
+    #[TestWith(['explicit'])]
+    #[TestWith(['inferred'])]
+    #[TestWith(['corrected'])]
+    public function test_lookup_resolves_a_pinned_alias_in_the_importers_config(string $lookup): void
+    {
+        mkdir($this->repository.'/web/lib/validation', 0777, true);
+        mkdir($this->repository.'/config');
+        file_put_contents($this->repository.'/tsconfig.json', '{"compilerOptions":{"paths":{"@medic/*":["wrong.ts"]}}}');
+        file_put_contents($this->repository.'/wrong.ts', "export const postalCode = /wrong/;\n");
+        file_put_contents($this->repository.'/web/tsconfig.json', '{"extends":"../config/client"}');
+        file_put_contents($this->repository.'/config/client.json', <<<'JSONC'
+            {
+                // Shared client aliases.
+                "compilerOptions": {
+                    "baseUrl": "../web",
+                    "paths": {"@medic/*": ["missing/*", "lib/*"],},
+                },
+            }
+            JSONC);
+        file_put_contents($this->repository.'/web/lib/validation/index.ts', "export const postalCode = /^[0-9]{5}$/;\n");
+        $client = $this->repository.'/web/caller.ts';
+        $import = "import { postalCode } from '@medic/validation';\n";
+        file_put_contents($client, $import."export const validPostCode = (value: string) => postalCode.test(value.trim());\n");
+        if ($lookup === 'corrected') {
+            file_put_contents($this->repository.'/root-caller.ts', $import."export const pattern = postalCode.source;\n");
+        }
+        GitFixture::git($this->repository, 'add', '.');
+        GitFixture::git($this->repository, 'commit', '-qm', 'Add the client and its validation alias');
+        file_put_contents($client, $import."export const validPostCode = (value: string) => postalCode.test(value);\n");
+        if ($lookup === 'corrected') {
+            file_put_contents($this->repository.'/root-caller.ts', $import."export const pattern = postalCode;\n");
+        }
+        GitFixture::git($this->repository, 'commit', '-qam', 'Stop trimming postal codes');
+        file_put_contents($this->repository.'/web/tsconfig.json', '{"extends":"../tsconfig.json"}');
+        $reviewer = new class($lookup) implements AiReviewer
+        {
+            public function __construct(private readonly string $lookup) {}
+
+            public function review(array $context): array
+            {
+                $response = ['summary' => 'Checked the postal code contract.', 'findings' => []];
+                $request = ['path' => '@medic/validation'];
+                if (isset($context['unavailable_context'])) {
+                    TestCase::assertSame('corrected', $this->lookup);
+                    TestCase::assertStringContainsString('different files', $context['unavailable_context']);
+                    TestCase::assertTrue($context['can_request_context']);
+
+                    return $response + ['context_request' => $request + ['from_path' => 'web/caller.ts']];
+                }
+                if (! isset($context['evidence_notes'])) {
+                    return $response + ['context_request' => $this->lookup === 'explicit' ? $request + ['from_path' => 'web/caller.ts'] : $request];
+                }
+                TestCase::assertSame(['path' => 'web/lib/validation/index.ts', 'start_line' => 1,
+                    'text' => 'export const postalCode = /^[0-9]{5}$/;'], $context['references'][0] ?? null);
+
+                return $response;
+            }
+        };
+
+        $progress = $lookup === 'corrected' ? [] : null;
+        $result = (new ReviewEngine($reviewer))->review(new GitRepository($this->repository), 'HEAD^', progress: $progress);
+
+        self::assertSame('completed', $result['stages']['ai']);
+        self::assertSame($lookup === 'corrected' ? 2 : 1, $result['context']['context_followups']);
     }
 
     public function test_unavailable_or_repeated_requests_mark_context_incomplete_even_after_full_diff_coverage(): void

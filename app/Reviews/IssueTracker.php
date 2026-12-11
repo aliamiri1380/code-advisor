@@ -5,11 +5,11 @@ namespace App\Reviews;
 use App\Models\Issue;
 use App\Models\Repository;
 use App\Models\ReviewRun;
-use CodeAdvisor\Review\ContextBuilder;
 use CodeAdvisor\Review\Evidence;
 use CodeAdvisor\Review\GitRepository;
 use CodeAdvisor\Review\SecretScanner;
 use Illuminate\Support\Facades\DB;
+use RuntimeException;
 
 final class IssueTracker
 {
@@ -71,14 +71,11 @@ final class IssueTracker
             }
             $tree ??= $git->tree($run->head_sha);
             $path = $this->path($issue, $git, $run->head_sha, $renames);
-            if (($tree[$path] ?? 0) > ContextBuilder::MAX_FILE_BYTES) {
+            try {
+                $line = isset($tree[$path]) ? SecretScanner::locate($anchor, $git->blobRows($run->head_sha, $path)) : null;
+            } catch (RuntimeException) {
                 continue;
             }
-            $text = isset($tree[$path]) ? $git->blob($run->head_sha, $path) : '';
-            if (str_contains($text, "\0")) {
-                continue;
-            }
-            $line = SecretScanner::locate($anchor, $text);
             if (($line !== null) !== $resolved) {
                 continue;
             }

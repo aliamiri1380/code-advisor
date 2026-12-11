@@ -190,8 +190,10 @@ final class AiProviderTest extends TestCase
             $this->assertSame('claude-haiku-4-5', $body['model']);
             $this->assertSame(2000, $body['max_tokens']);
             $this->assertSame('json_schema', $body['output_config']['format']['type']);
-            $this->assertArrayHasKey('context_request', $body['output_config']['format']['schema']['properties']);
-            $this->assertArrayHasKey('notes', $body['output_config']['format']['schema']['properties']);
+            $schema = $body['output_config']['format']['schema']['properties'];
+            $this->assertArrayHasKey('from_path', $schema['context_request']['properties']);
+            $this->assertContains('base', $schema['context_request']['properties']['snapshot']['enum']);
+            $this->assertContains('base', $schema['notes']['items']['properties']['snapshot']['enum']);
             $this->assertStringContainsString('Checkout.php', $body['messages'][0]['content']);
             $this->assertStringNotContainsString(GitFixture::FAKE_SECRET, $body['messages'][0]['content']);
             $followup = json_decode((string) $requests[2]['request']->getBody(), true, flags: JSON_THROW_ON_ERROR);
@@ -207,8 +209,10 @@ final class AiProviderTest extends TestCase
             $this->postJson("$cli/ai", $context, $auth)->assertOk()->assertJsonPath('summary', 'Review from Claude')->assertDontSee('sk-ant-rotated-fixture', false);
             $legacy = json_decode((string) $requests[3]['request']->getBody(), true, flags: JSON_THROW_ON_ERROR);
             $this->assertArrayNotHasKey('context_request', $legacy['output_config']['format']['schema']['properties']);
-            $verification = ['review_pass' => 'verify', 'can_request_context' => true, 'evidence_notes' => $lookup['notes'],
-                'references' => [['path' => 'receipt.php', 'start_line' => 4, 'text' => str_repeat("\n    print \$total;\n", 300)]],
+            $baseNote = ['path' => 'Checkout.php', 'line' => 2, 'evidence' => 'return 20;', 'note' => 'Check the prior total.', 'snapshot' => 'base'];
+            $verification = ['review_pass' => 'verify', 'can_request_context' => true, 'evidence_notes' => [...$lookup['notes'], $baseNote],
+                'references' => [['path' => 'receipt.php', 'start_line' => 4, 'text' => str_repeat("\n    print \$total;\n", 300)],
+                    ['path' => 'Checkout.php', 'start_line' => 2, 'text' => 'return 20;', 'snapshot' => 'base']],
                 'candidates' => [['path' => 'Checkout.php', 'line' => 2, 'title' => 'Receipt total', 'description' => 'The caller prints zero.',
                     'severity' => 'medium', 'evidence' => 'return 0;']]] + $context;
             $this->postJson("$cli/ai", ['review_pass' => 'discover'] + $verification, $auth)->assertUnprocessable();
@@ -220,7 +224,7 @@ final class AiProviderTest extends TestCase
             $verificationContext = json_decode($verificationBody['messages'][0]['content'], true, flags: JSON_THROW_ON_ERROR);
             $this->assertSame($verification['references'], $verificationContext['references']);
             $this->assertSame($verification['candidates'], $verificationContext['candidates']);
-            $this->assertSame($lookup['notes'], $verificationContext['evidence_notes']);
+            $this->assertSame($verification['evidence_notes'], $verificationContext['evidence_notes']);
             $this->postJson("$cli/ai", $context, $auth)->assertStatus(502)->assertSee('HTTP 401')->assertDontSee('sk-ant-rotated-fixture', false);
 
             $this->travel(1)->minutes();

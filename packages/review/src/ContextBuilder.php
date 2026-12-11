@@ -241,15 +241,20 @@ final class ContextBuilder
         return $best;
     }
 
-    public static function sourceLines(array $context): array
+    public static function sourceLines(array $context, string $snapshot = 'head'): array
     {
         $source = [];
-        foreach ($context['changed'] as $entry) {
-            foreach (GitPatch::headLines($entry['diff']) as $line => $text) {
-                $source[$entry['path']][$line] = $text;
+        if ($snapshot === 'head') {
+            foreach ($context['changed'] as $entry) {
+                foreach (GitPatch::headLines($entry['diff']) as $line => $text) {
+                    $source[$entry['path']][$line] = $text;
+                }
             }
         }
         foreach ($context['references'] as $entry) {
+            if (($entry['snapshot'] ?? 'head') !== $snapshot) {
+                continue;
+            }
             foreach (explode("\n", $entry['text']) as $offset => $text) {
                 $source[$entry['path']][$entry['start_line'] + $offset] ??= $text;
             }

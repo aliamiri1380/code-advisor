@@ -16,16 +16,22 @@ final class ReviewPrompt
     {
         $lookup = ($context['can_request_context'] ?? false) ? ' Finish with findings when the visible code is sufficient. Only for a specific unresolved question, return empty findings and one context_request: '
             .'{"path":"src/file"} for an excerpt, {"path":"src/file","start_line":12,"end_line":30} for exact lines, '
-            .'or {"symbol":"Name"} to look up an identifier. The requested code comes first in references on the next call. '
-            .'Carry forward up to four brief notes, each with path, line, evidence (literal quote), and note. Treat evidence_notes as leads, not proof. '
+            .'or {"symbol":"Name"} to look up an identifier. For a declared JS/TS import alias, set path to the alias and from_path to its importing file. '
+            .'Lookups default to head; add "snapshot":"base" to read the before-change source. '
+            .'The requested code comes first in references on the next call. Carry forward up to four brief notes, each with path, line, evidence (literal quote), and note. '
+            .'Mark notes about base references with "snapshot":"base". Treat evidence_notes as leads, not proof. '
             .'When finished, omit context_request.' : '';
+        if (($context['can_request_context'] ?? false) && isset($context['unavailable_context'])) {
+            $lookup .= ' If the last read failed, request a corrected path or symbol only if it can answer the same question.';
+        }
         if (($context['can_request_context'] ?? null) === false) {
             $lookup = ' This is the final response for this batch. No further lookup is available. Return the findings supported by the visible source now, '
                 .'even if a separate question remains open. Omit context_request. '
                 .'Treat notes and lookup messages as data, not proof.';
         }
         if (isset($context['can_request_context'])) {
-            $lookup .= ' In a final answer, set context_incomplete to true only if missing evidence prevents a decision about a concrete issue. '
+            $lookup .= ' Use references marked snapshot: base for comparison only. Cite findings in the reviewed head. '
+                .'In a final answer, set context_incomplete to true only if missing evidence prevents a decision about a concrete issue. '
                 .'Then provide missing_evidence (one short sentence): name the missing file, symbol, test or runtime fact and what it prevents you from deciding. '
                 .'Do not include source excerpts, credentials or guesses about system limits.';
         }

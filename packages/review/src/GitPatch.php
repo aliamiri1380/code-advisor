@@ -6,16 +6,18 @@ final class GitPatch
 {
     private const HUNK = '/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/';
 
-    public static function additions(string $patch): iterable
+    public static function additions(string|iterable $patch): iterable
     {
         yield from self::headLines($patch, additionsOnly: true);
     }
 
-    public static function headLines(string $patch, bool $additionsOnly = false): iterable
+    public static function headLines(string|iterable $patch, bool $additionsOnly = false): iterable
     {
         $line = null;
-        foreach (explode("\n", $patch) as $row) {
-            if (preg_match(self::HUNK, $row, $match)) {
+        foreach (is_string($patch) ? explode("\n", $patch) : $patch as $row) {
+            if (str_starts_with($row, 'diff --git ')) {
+                $line = null;
+            } elseif (preg_match(self::HUNK, $row, $match)) {
                 $line = (int) $match[3];
             } elseif ($line !== null && (str_starts_with($row, '+') || str_starts_with($row, ' '))) {
                 if (! $additionsOnly || $row[0] === '+') {

@@ -19,19 +19,24 @@ final class SecretScanner
         return preg_replace(array_values(self::RULES), '[redacted credential]', $content);
     }
 
-    public static function locate(array $finding, string $file): ?int
+    public static function locate(array $finding, string|iterable $file): ?int
     {
         $pattern = self::RULES[$finding['rule']] ?? null;
         if (! $pattern) {
             return null;
         }
-        foreach (explode("\n", $file) as $number => $line) {
-            if (preg_match($pattern, $line) && Evidence::normalize(ReviewText::clean($line, 200)) === Evidence::normalize($finding['evidence'])) {
-                return $number + 1;
+        $expected = Evidence::normalize($finding['evidence']);
+        $location = null;
+        $number = 0;
+        // Consume the stream before trusting the result: Git may fail or the file may contain binary data.
+        foreach (is_string($file) ? explode("\n", $file) : $file as $line) {
+            $number++;
+            if ($location === null && preg_match($pattern, $line) && Evidence::normalize(ReviewText::clean($line, 200)) === $expected) {
+                $location = $number;
             }
         }
 
-        return null;
+        return $location;
     }
 
     public static function isCredentialRule(string $rule): bool
@@ -43,15 +48,23 @@ final class SecretScanner
     {
         $findings = [];
         foreach (GitPatch::additions($patch) as $line => $code) {
-            foreach (self::RULES as $rule => $pattern) {
-                if (preg_match($pattern, $code)) {
-                    $findings[] = [
-                        'title' => 'Potential committed credential',
-                        'description' => 'If this is a real credential, revoke or rotate it and load the replacement from a secret store.',
-                        'severity' => 'high', 'source' => 'security', 'rule' => $rule,
-                        'path' => $path, 'line' => $line, 'evidence' => ReviewText::clean($code, 200),
-                    ];
-                }
+            array_push($findings, ...$this->scanLine($path, $line, $code));
+        }
+
+        return $findings;
+    }
+
+    public function scanLine(string $path, int $line, string $code): array
+    {
+        $findings = [];
+        foreach (self::RULES as $rule => $pattern) {
+            if (preg_match($pattern, $code)) {
+                $findings[] = [
+                    'title' => 'Potential committed credential',
+                    'description' => 'If this is a real credential, revoke or rotate it and load the replacement from a secret store.',
+                    'severity' => 'high', 'source' => 'security', 'rule' => $rule,
+                    'path' => $path, 'line' => $line, 'evidence' => ReviewText::clean($code, 200),
+                ];
             }
         }
 

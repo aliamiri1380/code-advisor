@@ -65,11 +65,14 @@ final class AnthropicReviewer implements ConcurrentAiReviewer
                             'context_request' => ['type' => 'object', 'additionalProperties' => false, 'properties' => [
                                 'path' => ['type' => 'string'], 'start_line' => ['type' => 'integer'],
                                 'end_line' => ['type' => 'integer'], 'symbol' => ['type' => 'string'],
+                                'from_path' => ['type' => 'string'],
+                                'snapshot' => ['type' => 'string', 'enum' => ['head', 'base']],
                             ]],
                             'notes' => ['type' => 'array', 'items' => ['type' => 'object', 'additionalProperties' => false,
                                 'required' => ['path', 'line', 'evidence', 'note'], 'properties' => [
                                     'path' => ['type' => 'string'], 'line' => ['type' => 'integer'],
                                     'evidence' => ['type' => 'string'], 'note' => ['type' => 'string'],
+                                    'snapshot' => ['type' => 'string', 'enum' => ['head', 'base']],
                                 ]]],
                         ] : []),
                     ],
