@@ -11,7 +11,6 @@ use App\Models\Repository;
 use App\Models\ReviewRun;
 use App\Workspace\Access;
 use CodeAdvisor\Review\GitRepository;
-use CodeAdvisor\Review\IndexStore;
 use CodeAdvisor\Review\ReviewEngine;
 use CodeAdvisor\Review\ReviewIndex;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -49,6 +48,9 @@ final class RunReview implements ShouldQueue
             return;
         }
         $repository = $run->repository;
+        if (! $repository) {
+            return;
+        }
         if (! $this->authorized($run, $repository)) {
             $this->finish($run, error: 'Repository access or the attached Git source changed before the review.');
 
@@ -102,7 +104,7 @@ final class RunReview implements ShouldQueue
             $history = $saved['history'] ?? ($ai && $policy['include_history'] ? (new RepositoryMemory())->entries(
                 $repository, $mr?->id, $git->changedPaths($run->base_sha, $run->head_sha),
             ) : []);
-            $index = new IndexStore(DB::connection()->getPdo(), 'repository:'.$repository->id);
+            $index = $repository->reviewIndex();
             $reviewer = $ai ? $providers->reviewer($repository->organization, $policy) : null;
             $allowed = fn () => $this->aiStillAllowed($run, $repository, $policy, $binding?->id, $providers, $providerRevision);
             $progress = $policy['review_depth'] === 'compact' ? null : ($saved['engine'] ?? []);

@@ -63,6 +63,51 @@ function ReviewDialog({ target, aiAvailable, aiSettingsUrl, dashboardVisible, on
     </Dialog>;
 }
 
+function RepositoryRemoval({ path, name, onDeleted }) {
+    const [confirming, setConfirming] = useState(false);
+    const [confirmation, setConfirmation] = useState('');
+    const [pending, setPending] = useState(false);
+    const [error, setError] = useState('');
+
+    function close() {
+        setConfirming(false);
+        setConfirmation('');
+        setError('');
+    }
+
+    async function remove(event) {
+        event.preventDefault();
+        if (pending || confirmation !== 'DELETE') return;
+        setPending(true);
+        setError('');
+        try {
+            await api(path, { method: 'DELETE', body: { confirmation } });
+            await onDeleted();
+        } catch (failure) {
+            setError(failure.message);
+            setPending(false);
+        }
+    }
+
+    return <>
+        <Panel title="Repository removal" description="Permanently remove this repository and its data from CodeAdvisor."
+            action={<Button variant="danger-soft" onPress={() => setConfirming(true)}>Delete repository</Button>} />
+        {confirming && <Dialog open title="Delete repository?" busy={pending} onOpenChange={(open) => !open && close()}
+            description={`“${name}” and its review history, findings, discussions, and integrations will be permanently deleted from CodeAdvisor.`}>
+            <form className="form-stack" onSubmit={remove}>
+                <p className="fine-print">The source repository and comments already posted to GitLab stay where they are.</p>
+                <TextInput label="Type DELETE to confirm" value={confirmation} onInput={(event) => setConfirmation(event.currentTarget.value)}
+                    autoComplete="off" spellCheck={false} maxLength={6} disabled={pending} autoFocus required />
+                {error && <Notice tone="danger">{error}</Notice>}
+                <div className="dialog-actions">
+                    <Button variant="outline" isDisabled={pending} onPress={close}>Cancel</Button>
+                    <Button type="submit" variant="danger" isDisabled={pending || confirmation !== 'DELETE'}>{pending ? 'Deleting…' : 'Delete repository'}</Button>
+                </div>
+            </form>
+        </Dialog>}
+    </>;
+}
+
 function ReviewHistory({ runs, runUrl, onReview }) {
     const [status, setStatus] = useState('all');
     const [source, setSource] = useState('all');
@@ -212,6 +257,13 @@ export function Repository({ repository, organization, page, detail, reloadWorks
         window.location.hash = link('reviews', run.id);
     }
 
+    async function deleted() {
+        const organizations = await reloadWorkspace();
+        const destination = organizations?.some(({ id }) => id === organization.id)
+            ? workspaceUrl(organization.id, { page: 'repositories' }) : '#/';
+        window.location.replace(destination);
+    }
+
     function view() {
         if (!data) return pending && <Loading>Loading repository…</Loading>;
         switch (selected) {
@@ -244,7 +296,10 @@ export function Repository({ repository, organization, page, detail, reloadWorks
                     <PolicyForm path={path} scope="repository" settings={current.settings ?? {}} policy={data.policy}
                         profiles={data.ai_profiles} target={current.target} defaultBranch={data.gitlab?.active ? data.gitlab.default_branch : undefined}
                         onSaved={saved} editable={admin} />
-                    {admin && <MembersPanel path={path} />}
+                    {admin && <>
+                        <MembersPanel path={path} />
+                        <RepositoryRemoval path={path} name={current.name} onDeleted={deleted} />
+                    </>}
                 </>;
             default:
                 return <RepositoryOverview current={current} data={data} link={link} onReview={onReview} />;

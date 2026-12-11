@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\GitLab\GitLabMirror;
+use App\GitLab\RemoveGitLabMirror;
 use App\Models\GitLabNote;
 use App\Models\Issue;
 use App\Models\Organization;
@@ -16,6 +17,7 @@ use CodeAdvisor\Review\GitRepository;
 use CodeAdvisor\Review\ReviewText;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
@@ -101,6 +103,27 @@ final class WorkspaceController
         $scope->update($changes + ['settings' => ReviewPolicy::update($scope->settings ?? [], $request->all())]);
 
         return response()->json(ReviewPolicy::effective($scope));
+    }
+
+    public function deleteRepository(Request $request, int $organization, int $repository): Response
+    {
+        DB::transaction(function () use ($request, $organization, $repository): void {
+            $repo = Access::repository($request->user(), $organization, $repository, 'admin', lockForUpdate: true);
+            $request->validate(['confirmation' => ['required', 'string', Rule::in(['DELETE'])]]);
+            $connectionId = $repo->gitlab?->id;
+
+            DB::table('workspace_members')->where(['organization_id' => $organization, 'scope' => 'repository', 'scope_id' => $repository])->delete();
+            $repo->reviewIndex()->clear();
+            $repo->delete();
+
+            if ($connectionId !== null) {
+                // The database queue records cleanup in the same transaction. Sync must wait for commit.
+                $cleanup = new RemoveGitLabMirror($connectionId);
+                Bus::dispatch(config('queue.default') === 'sync' ? $cleanup->afterCommit() : $cleanup->beforeCommit());
+            }
+        }, 3);
+
+        return response()->noContent();
     }
 
     public function showRepository(Request $request, int $organization, int $repository): JsonResponse

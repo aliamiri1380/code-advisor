@@ -54,6 +54,7 @@ Route::prefix('api')->group(function () use ($members): void {
             Route::prefix('repositories/{repository}')->group(function () use ($members): void {
                 $members();
                 Route::get('/', [WorkspaceController::class, 'showRepository']);
+                Route::delete('/', [WorkspaceController::class, 'deleteRepository']);
                 Route::get('/analytics', [AnalyticsController::class, 'show']);
                 Route::patch('/settings', [WorkspaceController::class, 'updateRepository']);
                 Route::post('/runs', [WorkspaceController::class, 'startRun'])->middleware('throttle:12,1');

@@ -22,17 +22,19 @@ final class MemberController
 
     public function store(Request $request): JsonResponse
     {
-        $scope = $this->scope($request);
-        $input = $request->validate(['email' => 'required|email|max:255', 'role' => ['required', Rule::in(array_keys(Access::ROLES))]]);
-        $user = User::query()->where('email', strtolower($input['email']))->first();
-        if (! $user) {
-            throw ValidationException::withMessages(['email' => 'No CodeAdvisor account matches this email.']);
-        }
-        DB::table('workspace_members')->upsert([$scope + ['user_id' => $user->id, 'role' => $input['role']]],
-            ['organization_id', 'user_id', 'scope', 'scope_id'], ['role']);
-        $grant = DB::table('workspace_members')->where($scope)->where('user_id', $user->id)->first();
+        return DB::transaction(function () use ($request): JsonResponse {
+            $scope = $this->scope($request, lockRepository: true);
+            $input = $request->validate(['email' => 'required|email|max:255', 'role' => ['required', Rule::in(array_keys(Access::ROLES))]]);
+            $user = User::query()->where('email', strtolower($input['email']))->first();
+            if (! $user) {
+                throw ValidationException::withMessages(['email' => 'No CodeAdvisor account matches this email.']);
+            }
+            DB::table('workspace_members')->upsert([$scope + ['user_id' => $user->id, 'role' => $input['role']]],
+                ['organization_id', 'user_id', 'scope', 'scope_id'], ['role']);
+            $grant = DB::table('workspace_members')->where($scope)->where('user_id', $user->id)->first();
 
-        return response()->json(['id' => $grant->id, 'email' => $user->email, 'name' => $user->name, 'role' => $grant->role], 201);
+            return response()->json(['id' => $grant->id, 'email' => $user->email, 'name' => $user->name, 'role' => $grant->role], 201);
+        }, 3);
     }
 
     public function destroy(Request $request): Response
@@ -47,11 +49,11 @@ final class MemberController
         return DB::table('workspace_members')->where($this->scope($request));
     }
 
-    private function scope(Request $request): array
+    private function scope(Request $request, bool $lockRepository = false): array
     {
         $organization = (int) $request->route('organization');
         if ($id = $request->route('repository')) {
-            Access::repository($request->user(), $organization, $id, 'admin');
+            Access::repository($request->user(), $organization, $id, 'admin', lockForUpdate: $lockRepository);
             $type = 'repository';
         } elseif ($id = $request->route('team')) {
             Access::team($request->user(), $organization, $id, 'admin');

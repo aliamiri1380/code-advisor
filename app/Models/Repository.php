@@ -2,6 +2,8 @@
 
 namespace App\Models;
 
+use Closure;
+use CodeAdvisor\Review\IndexStore;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -23,6 +25,21 @@ final class Repository extends Model
     public function getSourceReadyAttribute(): bool
     {
         return $this->source_path !== null || ($this->gitlab?->active ?? false);
+    }
+
+    public function reviewIndex(): IndexStore
+    {
+        $connection = $this->getConnection();
+        $id = $this->getKey();
+
+        return new IndexStore($connection->getPdo(), "repository:$id", function (Closure $write) use ($connection, $id): void {
+            // Hold the same row lock as repository deletion while persisting an index batch.
+            $connection->transaction(function () use ($connection, $id, $write): void {
+                if ($connection->table('repositories')->where('id', $id)->lockForUpdate()->first(['id'])) {
+                    $write();
+                }
+            }, 3);
+        });
     }
 
     public function organization(): BelongsTo

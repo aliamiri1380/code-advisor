@@ -4,6 +4,8 @@ namespace App\GitLab;
 
 use App\Models\GitLabConnection;
 use CodeAdvisor\Review\GitRepository;
+use Illuminate\Support\Facades\File;
+use Illuminate\Support\Str;
 use RuntimeException;
 use Symfony\Component\Process\Process;
 
@@ -15,23 +17,24 @@ final class GitLabMirror
         if (! $binding->active || ! $origin || ! $binding->read_token) {
             throw new RuntimeException('The GitLab source is no longer available.');
         }
-        $attached = $binding->repository->source_path;
+        $attached = $binding->repository?->source_path;
         if ($attached) {
             return new GitRepository($attached);
         }
         $pin = $origin->pinnedAddress();
-        $root = storage_path('app/gitlab');
+        $directory = $this->directory($binding->id);
+        $root = dirname($directory);
         if (! is_dir($root) && ! mkdir($root, 0700, true) && ! is_dir($root)) {
             throw new RuntimeException('Could not open GitLab mirror storage.');
         }
-        $directory = $root.'/'.$binding->id;
-        $lock = fopen($directory.'.lock', 'c');
-        if (! $lock) {
-            throw new RuntimeException('Could not lock the GitLab mirror.');
-        }
+        $lock = $this->lock($directory);
         try {
-            if (! flock($lock, LOCK_EX)) {
-                throw new RuntimeException('Could not lock the GitLab mirror.');
+            $current = $binding->fresh();
+            if (! $current) {
+                File::delete($directory.'.lock');
+            }
+            if (! $current?->active) {
+                throw new RuntimeException('The GitLab source is no longer available.');
             }
             if (! is_file($directory.'/HEAD')) {
                 $this->git($root, [], 'init', '--bare', $directory);
@@ -59,6 +62,52 @@ final class GitLabMirror
         } finally {
             fclose($lock);
         }
+    }
+
+    public function remove(string $bindingId): void
+    {
+        $directory = $this->directory($bindingId);
+        if (! is_dir(dirname($directory))) {
+            return;
+        }
+
+        $lock = $this->lock($directory);
+        try {
+            if (is_dir($directory) && ! is_link($directory)) {
+                File::deleteDirectory($directory);
+            } else {
+                File::delete($directory);
+            }
+            clearstatcache(true, $directory);
+            if (file_exists($directory) || is_link($directory) || ! File::delete($directory.'.lock')) {
+                throw new RuntimeException('Could not remove the GitLab mirror.');
+            }
+        } finally {
+            fclose($lock);
+        }
+    }
+
+    private function directory(string $bindingId): string
+    {
+        if (! Str::isUuid($bindingId)) {
+            throw new RuntimeException('Invalid GitLab mirror identifier.');
+        }
+
+        return storage_path('app/gitlab/'.$bindingId);
+    }
+
+    /** @return resource */
+    private function lock(string $directory)
+    {
+        $lock = fopen($directory.'.lock', 'c');
+        if ($lock && flock($lock, LOCK_EX)) {
+            return $lock;
+        }
+        if ($lock) {
+            fclose($lock);
+        }
+
+        throw new RuntimeException('Could not lock the GitLab mirror.');
     }
 
     private function git(string $directory, array $settings, string ...$arguments): void

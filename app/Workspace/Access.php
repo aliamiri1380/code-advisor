@@ -66,10 +66,14 @@ final class Access
         return $team;
     }
 
-    public static function repository(User $user, int $organization, int $id, string $required = 'viewer'): Repository
+    public static function repository(User $user, int $organization, int $id, string $required = 'viewer', bool $lockForUpdate = false): Repository
     {
         $org = self::organization($user, $organization);
-        $repo = self::repositories($user, $org)->with('team', 'organization', 'gitlab')->findOrFail($id);
+        $repositories = self::repositories($user, $org)->with('team', 'organization', 'gitlab');
+        if ($lockForUpdate) {
+            $repositories->lockForUpdate();
+        }
+        $repo = $repositories->findOrFail($id);
         abort_unless(self::allows($user->id, $org, $required, $repo->team_id, $repo->id), 403);
 
         return $repo;

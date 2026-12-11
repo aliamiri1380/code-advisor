@@ -2,18 +2,28 @@
 
 namespace CodeAdvisor\Review;
 
+use Closure;
 use PDO;
 
 final class IndexStore
 {
-    public function __construct(private readonly PDO $db, private readonly string $namespace) {}
+    private const TABLES = ['review_index_trees', 'review_index_blobs'];
+
+    public function __construct(private readonly PDO $db, private readonly string $namespace, private readonly ?Closure $guardWrite = null) {}
 
     public function initialize(): void
     {
-        foreach (['review_index_trees', 'review_index_blobs'] as $table) {
+        foreach (self::TABLES as $table) {
             $this->db->exec("CREATE TABLE IF NOT EXISTS $table (
                 namespace varchar(128) NOT NULL, version varchar(24) NOT NULL, oid varchar(64) NOT NULL,
                 data text NOT NULL, PRIMARY KEY (namespace, version, oid))");
+        }
+    }
+
+    public function clear(): void
+    {
+        foreach (self::TABLES as $table) {
+            $this->db->prepare("DELETE FROM $table WHERE namespace = ?")->execute([$this->namespace]);
         }
     }
 
@@ -64,7 +74,11 @@ final class IndexStore
                 array_push($parameters, $this->namespace, ReviewIndex::VERSION, $oid, json_encode($value, JSON_THROW_ON_ERROR));
             }
             $insert = $this->db->prepare("INSERT INTO $table (namespace, version, oid, data) VALUES $slots ON CONFLICT DO NOTHING");
-            $insert->execute($parameters);
+            if ($this->guardWrite === null) {
+                $insert->execute($parameters);
+            } else {
+                ($this->guardWrite)(fn () => $insert->execute($parameters));
+            }
         }
     }
 }
