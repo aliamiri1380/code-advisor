@@ -94,6 +94,7 @@ final class ReviewIndex
         }
         // Exact-tree search also reaches consumers whose identifiers fell outside the cached word list.
         $exact = array_fill_keys($git->referencePaths($head, array_values($query['anchors'])), true);
+        $pipelineMatches = array_fill_keys($git->referencePaths($head, array_values($query['pipeline_versions'])), true);
         $scores = [];
         $roles = [];
         foreach ($this->head['files'] as $path => $file) {
@@ -106,7 +107,7 @@ final class ReviewIndex
             $anchors = array_intersect_key($wordMatches, $query['anchors']);
             $connected = isset($dependencies[$path]) || array_intersect_key($this->dependencies((string) $path), $changedPaths) !== [];
             $domain = array_intersect_key($query['domains'], $this->pathDomains[$path] ??= self::pathDomains([(string) $path]));
-            $role = self::contextRole((string) $path);
+            $role = isset($pipelineMatches[$path]) && self::isPipeline((string) $path) ? 'pipeline' : self::contextRole((string) $path);
             $score = self::similarity($query['topics'], $artifact['topics'] ?? []);
             if ($anchors || isset($exact[$path])) {
                 $score += 8 + 4 * count($anchors);
@@ -137,10 +138,15 @@ final class ReviewIndex
                 $best[$roles[$path]] ??= $path;
             }
         }
-        $diverse = array_filter([$ranked[0] ?? null, $best['schema'] ?? null, $best['source'] ?? null,
+        $diverse = array_filter([$best['pipeline'] ?? null, $ranked[0] ?? null, $best['schema'] ?? null, $best['source'] ?? null,
             $best['test'] ?? null, $best['contract'] ?? null], fn ($path) => $path !== null);
 
         return array_map(strval(...), array_values(array_unique([...$diverse, ...$ranked])));
+    }
+
+    public static function isPipeline(string $path): bool
+    {
+        return preg_match('~^(?:\.gitlab-ci\.ya?ml|(?:\.gitlab/ci|\.github/workflows)/.+\.ya?ml)$~i', $path) === 1;
     }
 
     private static function contextRole(string $path): string
@@ -210,15 +216,35 @@ final class ReviewIndex
         preg_match_all('/^[-+]([^+-].*)$/m', $code, $edits);
         $paths = array_column($changed, 'path');
         $names = implode("\n", array_map(fn ($path) => pathinfo($path, PATHINFO_FILENAME), $paths));
-        $anchors = self::anchors($names."\n".implode("\n", $edits[1])."\n".$investigation);
+        $pipelineVersions = self::pipelineVersions($changed);
+        $anchors = $pipelineVersions + self::anchors($names."\n".implode("\n", $edits[1])."\n".$investigation);
         $query = self::artifact(implode("\n", $paths)."\n".$code."\n".$investigation, 72);
 
         return [
             'words' => array_fill_keys(array_keys($anchors), 1) + ($query['words'] ?? []),
             'topics' => $query['topics'] ?? [],
             'anchors' => $anchors,
+            'pipeline_versions' => $pipelineVersions,
             'domains' => self::pathDomains($paths),
         ];
+    }
+
+    private static function pipelineVersions(array $changed): array
+    {
+        // A consumer's Maven property and its publisher's environment variable often share a name.
+        $versions = [];
+        foreach ($changed as $entry) {
+            if (basename($entry['path']) !== 'pom.xml') {
+                continue;
+            }
+            preg_match_all('/^[+-]\h*<([a-z][a-z0-9_-]{2,48})\.version>/mi', $entry['diff'], $matches);
+            foreach ($matches[1] as $artifact) {
+                $variable = strtolower(str_replace('-', '_', $artifact)).'_version';
+                $versions[$variable] = strtoupper($variable);
+            }
+        }
+
+        return array_slice($versions, 0, 6, true);
     }
 
     private static function anchors(string $text): array

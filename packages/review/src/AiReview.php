@@ -14,6 +14,10 @@ final class AiReview
     private const MAX_VERIFICATION_REQUESTS = 8;
     private const MAX_FOLLOWUPS_PER_PASS = 2;
     private const MAX_FINDINGS = 40;
+    // Leave room for the security scanners within the shared managed sync result limit.
+    private const MAX_RESULT_FINDINGS = 50;
+    private const MAX_BATCH_ATTEMPTS = 2;
+    private const SEVERITY_ORDER = ['critical' => 0, 'high' => 1, 'medium' => 2, 'low' => 3];
 
     private int $requests = 0;
     private int $verificationRequests = 0;
@@ -45,18 +49,34 @@ final class AiReview
         int $budget,
         array $history,
         string $rules,
+        ?array &$progress,
     ): array {
         $started = hrtime(true);
+        $full = $progress !== null;
+        $previous = $progress['ai'] ?? [];
         $this->inputLimit = $budget - ReviewEngine::PROMPT_OVERHEAD;
         $limit = $this->inputLimit - 1; // The final turn's JSON false takes one more byte than true.
         $builder = new ContextBuilder();
         [$batches, $totals] = $builder->batches($patches, $limit);
+        if ($full) {
+            $plan = hash('sha256', ReviewPrompt::encode([$batches, $totals]));
+            if (isset($progress['plan']) && $progress['plan'] !== $plan) {
+                throw new RuntimeException('The pinned diff no longer matches the saved review batches.');
+            }
+            $progress['plan'] = $plan;
+        }
         if ($batches === []) {
             $result['stages']['ai'] = 'unavailable';
             $result['errors']['ai'] = 'No eligible text diff fit into the AI review input.';
 
             return $result;
         }
+        $this->usage = $previous['usage'] ?? [];
+        $this->model = $previous['model'] ?? null;
+        $this->references = $previous['references'] ?? [];
+        $this->historyUsed = $previous['historyUsed'] ?? [];
+        $this->contextPending = $previous['contextPending'] ?? 0;
+        $this->contextGaps = $previous['contextGaps'] ?? [];
         $index->prepare($git);
         $lookup = new ContextLookup($git, $head, $index->head['files'], $limit);
         $this->retrievalMs = self::elapsed($started);
@@ -73,19 +93,18 @@ final class AiReview
             }
         };
 
-        $reviewed = [];
-        $reviewedBatches = 0;
-        $concludedBatches = 0;
-        $summary = '';
-        $reported = false;
-        $candidates = [];
-        $evidence = [];
-        $plannedBatches = array_slice($batches, 0, self::MAX_DISCOVERY_REQUESTS);
-        $remainingBatches = count($plannedBatches);
-        foreach (array_chunk($plannedBatches, self::CONCURRENCY, true) as $wave) {
+        $discovery = $previous['discovery'] ?? [];
+        $verification = $previous['verification'] ?? [];
+        $readBatches = $previous['readBatches'] ?? [];
+        $concluded = $previous['concluded'] ?? [];
+        $summary = $previous['summary'] ?? '';
+        $reported = $previous['reported'] ?? false;
+        $candidates = $previous['candidates'] ?? [];
+        $evidence = $previous['evidence'] ?? [];
+        foreach ($this->waves(self::unfinished($batches, $discovery), false, $full) as [$wave, $remaining]) {
             // Leave time for evidence checking once there are candidates to verify.
-            $discoveryDeadline = $this->deadline - ($candidates === [] ? 0 : 40_000_000_000);
-            if ($this->stopped || $this->callsLeft(false) === 0 || hrtime(true) >= $discoveryDeadline) {
+            $discoveryDeadline = $this->deadline - ($full || $candidates === [] ? 0 : 40_000_000_000);
+            if (hrtime(true) >= $discoveryDeadline) {
                 break;
             }
             $contexts = [];
@@ -94,76 +113,112 @@ final class AiReview
                     $contexts[$id] = $context;
                 }
             }
-            $remainingBatches -= count($wave);
-            [$read, $reviews] = $this->investigate($contexts, $discoveryDeadline, $lookup, $remainingBatches);
-            $concludedBatches += count($reviews);
-            if ($read === [] && $reviewedBatches === 0) {
+            [$read, $reviews, $gaps, $attempted] = $this->investigate($contexts, $discoveryDeadline, $lookup, $remaining);
+            $this->rememberWave($discovery, $attempted, $reviews, $gaps, array_diff_key($wave, $contexts), $full);
+            if ($read === [] && $readBatches === [] && ! $full) {
                 break;
             }
-            foreach ($read as $id) {
-                $reviewedBatches++;
-                foreach ($batches[$id] as $entry) {
-                    $path = $entry['path'];
-                    $reviewed[$path] = ($reviewed[$path] ?? 0) + 1;
-                }
-            }
+            $readBatches += array_fill_keys($read, true);
+            $concluded += array_fill_keys(array_keys($reviews), true);
             foreach ($reviews as $id => $review) {
                 $summary = $review['summary'];
                 $reported = $reported || $review['findings'] !== [];
                 foreach ($this->findings($contexts[$id], $review['findings']) as $finding) {
                     $candidates[Evidence::fingerprint($finding)] ??= [$id, $finding];
                     if (isset($contexts[$id]['evidence_notes'])) {
-                        $evidence[$id] = $contexts[$id];
+                        $evidence[$id] = array_intersect_key($contexts[$id], ['references' => true, 'evidence_notes' => true]);
                     }
                 }
             }
         }
 
-        [$findings, $checked] = $this->verify($batches, $candidates, $limit, $build, $lookup, $evidence);
+        $findings = $previous['findings'] ?? [];
+        $checked = $previous['checked'] ?? 0;
+        $more = $full && self::unfinished($batches, $discovery) !== [];
+        if (! $more) {
+            [$confirmed, $processed, $more] = $this->verify($batches, $candidates, $limit, $build, $lookup, $evidence, $verification, $full);
+            $findings += $confirmed;
+            $checked += $processed;
+        }
+        $reviewed = [];
+        foreach (array_intersect_key($batches, $readBatches) as $batch) {
+            foreach ($batch as $entry) {
+                $path = $entry['path'];
+                $reviewed[$path] = ($reviewed[$path] ?? 0) + 1;
+            }
+        }
+        $reviewedBatches = count($readBatches);
+        $concludedBatches = count($concluded);
         $total = $result['context']['changed'];
         $fullyReviewed = count(array_intersect_assoc($reviewed, $totals));
         $pending = count($candidates) - $checked;
-        $partial = $fullyReviewed < $total || $pending > 0 || $this->contextPending > 0;
+        $published = $findings;
+        $confirmedCount = count($findings);
+        $limited = $confirmedCount > self::MAX_RESULT_FINDINGS;
+        $partial = $limited || $fullyReviewed < $total || $concludedBatches < count($batches) || $pending > 0 || $this->contextPending > 0;
         $result['stages']['ai'] = $reviewedBatches === 0 ? 'failed' : ($partial ? 'partial' : 'completed');
+        $error = $this->error ?? $previous['error'] ?? null;
+        $details = $error;
+        if ($limited) {
+            uasort($published, fn ($a, $b) => self::SEVERITY_ORDER[$a['severity']] <=> self::SEVERITY_ORDER[$b['severity']]);
+            $published = array_slice($published, 0, self::MAX_RESULT_FINDINGS);
+            $details = trim(sprintf('The AI review confirmed %d findings and included the %d highest-severity findings in the result.',
+                $confirmedCount, count($published)).' '.$details);
+        }
         if ($this->contextPending > 0) {
             $result['errors']['ai'] = ReviewText::clean('Context incomplete: '.implode(' ', array_keys($this->contextGaps))
-                .($this->error ? ' '.$this->error : ''), ReviewEngine::MAX_AI_ERROR_BYTES);
-        } elseif ($this->error !== null) {
-            $result['errors']['ai'] = $this->error;
-        } elseif ($reviewedBatches < count($batches) || $pending > 0) {
-            $result['errors']['ai'] = 'The AI review reached a time, request, or evidence limit before it finished.';
+                .($details ? ' '.$details : ''), ReviewEngine::MAX_AI_ERROR_BYTES);
+        } elseif ($partial) {
+            $result['errors']['ai'] = $details ?? 'The AI review reached a time, request, or evidence limit before it finished.';
         }
         if ($reviewedBatches > 0) {
             $result['summary'] = count($batches) === 1 && ! $reported && ! $partial
                 ? ReviewText::clean($summary, 1800)
                 : sprintf('AI read the full diff for %d of %d changed files. %d of %d batches returned a final review. Confirmed findings: %d.',
-                    $fullyReviewed, $total, $concludedBatches, count($batches), count($findings));
+                    $fullyReviewed, $total, $concludedBatches, count($batches), $confirmedCount);
         }
-        $result['findings'] = [...$findings, ...$result['findings']];
-        $result['model'] = $this->model;
-        $result['usage'] = $this->usage + ['latency_ms' => max(0, self::elapsed($started) - $this->retrievalMs)];
+        $result['findings'] = [...array_values($published), ...$result['findings']];
+        $model = $result['model'] = $this->model;
+        $usage = $this->usage;
+        $latency = ($previous['latency'] ?? 0) + max(0, self::elapsed($started) - $this->retrievalMs);
+        $result['usage'] = $usage + ['latency_ms' => $latency];
         $result['context']['references'] = array_slice(array_map(strval(...), array_keys($this->references)), 0, 100);
+        $priorStats = $previous['stats'] ?? [];
+        $stats = [
+            'retrieval_ms' => ($priorStats['retrieval_ms'] ?? 0) + $this->retrievalMs,
+            'ai_requests' => ($priorStats['ai_requests'] ?? 0) + $this->requests,
+            'verification_requests' => ($priorStats['verification_requests'] ?? 0) + $this->verificationRequests,
+            'context_followups' => ($priorStats['context_followups'] ?? 0) + $this->followups,
+            'input_bytes' => max($priorStats['input_bytes'] ?? 0, $this->inputBytes),
+        ];
         $result['context'] += $index->stats() + [
-            'budget' => $budget, 'input_bytes' => $this->inputBytes,
-            'tokens_upper_bound' => $this->requests ? $this->inputBytes + ReviewEngine::PROMPT_OVERHEAD : 0,
-            'history_count' => count($this->historyUsed), 'retrieval_ms' => $this->retrievalMs,
+            'budget' => $budget,
+            'tokens_upper_bound' => $stats['ai_requests'] ? $stats['input_bytes'] + ReviewEngine::PROMPT_OVERHEAD : 0,
+            'history_count' => count($this->historyUsed),
             'changed_sent' => count($reviewed), 'changed_reviewed' => $fullyReviewed, 'truncated' => count($reviewed) - $fullyReviewed,
             'change_batches' => count($batches), 'reviewed_batches' => $reviewedBatches, 'concluded_batches' => $concludedBatches,
-            'ai_requests' => $this->requests, 'verification_requests' => $this->verificationRequests, 'verification_pending' => $pending,
-            'context_followups' => $this->followups, 'context_pending' => $this->contextPending,
-        ];
+            'verification_pending' => $pending, 'context_pending' => $this->contextPending,
+        ] + $stats;
+
+        if ($full) {
+            $advanced = $discovery !== ($previous['discovery'] ?? []) || $verification !== ($previous['verification'] ?? []);
+            $progress['pending'] = $more && $advanced && ! $this->stopped;
+            $progress['ai'] = compact('discovery', 'verification', 'readBatches', 'concluded', 'summary', 'reported',
+                'candidates', 'evidence', 'findings', 'checked', 'model', 'usage', 'latency', 'error', 'stats') + [
+                'references' => $this->references, 'historyUsed' => $this->historyUsed,
+                'contextPending' => $this->contextPending, 'contextGaps' => $this->contextGaps,
+            ];
+        }
 
         return $result;
     }
 
-    private function verify(array $batches, array $candidates, int $limit, Closure $build, ContextLookup $lookup, array $evidence): array
+    private function verify(array $batches, array $candidates, int $limit, Closure $build, ContextLookup $lookup, array $evidence, array &$attempts, bool $full): array
     {
-        $severity = ['critical' => 0, 'high' => 1, 'medium' => 2, 'low' => 3];
-        uasort($candidates, fn ($a, $b) => $severity[$a[1]['severity']] <=> $severity[$b[1]['severity']]);
+        uasort($candidates, fn ($a, $b) => self::SEVERITY_ORDER[$a[1]['severity']] <=> self::SEVERITY_ORDER[$b[1]['severity']]);
         $byBatch = [];
-        foreach (array_slice($candidates, 0, self::MAX_FINDINGS) as [$id, $finding]) {
+        foreach ($full ? $candidates : array_slice($candidates, 0, self::MAX_FINDINGS) as [$id, $finding]) {
             $candidate = array_diff_key($finding, ['source' => true, 'rule' => true]);
-            $candidate['description'] = ReviewText::clean($candidate['description'], min(420, (int) ($limit * .076)));
             $byBatch[$id][] = $candidate;
         }
         $plans = [];
@@ -172,7 +227,10 @@ final class AiReview
             $group = [];
             foreach ($rows as $row) {
                 if (ContextBuilder::bytes([$row]) > $candidateLimit) {
-                    continue;
+                    $row['description'] = ReviewText::clean($row['description'], min(420, (int) ($limit * .076)));
+                    if (ContextBuilder::bytes([$row]) > $candidateLimit) {
+                        continue;
+                    }
                 }
                 if (ContextBuilder::bytes([...$group, $row]) > $candidateLimit) {
                     $plans[] = [$id, $group];
@@ -187,10 +245,8 @@ final class AiReview
 
         $confirmed = [];
         $checked = 0;
-        $plans = array_slice($plans, 0, self::MAX_VERIFICATION_REQUESTS);
-        $remainingPlans = count($plans);
-        foreach (array_chunk($plans, self::CONCURRENCY, true) as $wave) {
-            if ($this->stopped || $this->callsLeft(true) === 0 || hrtime(true) >= $this->deadline) {
+        foreach ($this->waves(self::unfinished($plans, $attempts), true, $full) as [$wave, $remaining]) {
+            if (hrtime(true) >= $this->deadline) {
                 break;
             }
             $contexts = [];
@@ -210,30 +266,75 @@ final class AiReview
                     $contexts[$key] = $context;
                 }
             }
-            $remainingPlans -= count($wave);
-            [, $reviews, $gaps] = $this->investigate($contexts, $this->deadline, $lookup, $remainingPlans);
+            [, $reviews, $gaps, $attempted] = $this->investigate($contexts, $this->deadline, $lookup, $remaining);
+            $this->rememberWave($attempts, $attempted, $reviews, $gaps, array_diff_key($wave, $contexts), $full);
             foreach ($reviews as $key => $review) {
                 $context = $contexts[$key];
+                if (isset($review['confirmed_candidates'])) {
+                    $accepted = array_map(fn (int $number) => $context['candidates'][$number - 1] + ['source' => 'ai', 'rule' => 'ai-review'],
+                        $review['confirmed_candidates']);
+                } else {
+                    // Older clients and providers echo the candidates instead of returning their numbers.
+                    $accepted = array_filter($this->findings($context, $review['findings']), fn (array $finding) =>
+                        in_array(array_diff_key($finding, ['source' => true, 'rule' => true]), $context['candidates'], true));
+                }
                 $matches = [];
-                foreach ($this->findings($context, $review['findings']) as $finding) {
-                    $candidate = array_diff_key($finding, ['source' => true, 'rule' => true]);
-                    if (in_array($candidate, $context['candidates'], true)) {
-                        $matches[Evidence::fingerprint($finding)] = $finding;
-                    }
+                foreach ($accepted as $finding) {
+                    $fingerprint = Evidence::fingerprint($finding);
+                    $matches[$fingerprint] = $candidates[$fingerprint][1];
                 }
                 $confirmed += $matches;
                 $checked += isset($gaps[$key]) ? count($matches) : count($context['candidates']);
             }
         }
 
-        return [array_values($confirmed), $checked];
+        return [$confirmed, $checked, $full && self::unfinished($plans, $attempts) !== []];
+    }
+
+    private static function unfinished(array $plans, array $attempts): array
+    {
+        return array_diff_key($plans, array_filter($attempts, fn (int $count) => $count === self::MAX_BATCH_ATTEMPTS));
+    }
+
+    private function waves(array $plans, bool $verify, bool $full): iterable
+    {
+        if (! $full) {
+            $plans = array_slice($plans, 0, $this->callsLeft($verify), true);
+        }
+        $offset = 0;
+        while ($offset < count($plans) && ! $this->stopped) {
+            $calls = $this->callsLeft($verify);
+            // Full reviews reserve room for each batch's follow-ups, moving later batches to another slice if needed.
+            $size = min(self::CONCURRENCY, $full ? intdiv($calls, 1 + self::MAX_FOLLOWUPS_PER_PASS) : $calls);
+            if ($size === 0) {
+                break;
+            }
+            $wave = array_slice($plans, $offset, $size, true);
+            $offset += count($wave);
+            yield [$wave, $full ? 0 : count($plans) - $offset];
+        }
+    }
+
+    private function rememberWave(array &$attempts, array $called, array $reviews, array $gaps, array $unbuildable, bool $full): void
+    {
+        if ($full) {
+            foreach ($unbuildable as $key => $_) {
+                $attempts[$key] = self::MAX_BATCH_ATTEMPTS;
+            }
+            foreach ($called as $key => $_) {
+                $attempts[$key] = isset($reviews[$key]) ? self::MAX_BATCH_ATTEMPTS : ($attempts[$key] ?? 0) + 1;
+            }
+            $gaps = array_intersect_key($gaps, array_filter($attempts, fn (int $count) => $count === self::MAX_BATCH_ATTEMPTS));
+        }
+        $this->contextPending += count($gaps);
+        $this->contextGaps = array_slice($this->contextGaps + array_fill_keys($gaps, true), 0, 50, true);
     }
 
     /** Count a diff as read once. Only a final answer can propose or confirm findings. */
     private function investigate(array &$contexts, int $deadline, ContextLookup $lookup, int $reservedCalls): array
     {
         $next = $contexts;
-        $read = $finished = $seen = $queued = $gaps = [];
+        $read = $finished = $seen = $queued = $gaps = $attempted = [];
         for ($round = 0; $next !== []; $round++) {
             $verify = reset($next)['review_pass'] === 'verify';
             $atFollowUpLimit = $round >= self::MAX_FOLLOWUPS_PER_PASS;
@@ -246,7 +347,7 @@ final class AiReview
                 }
             }
             $contexts = array_replace($contexts, $next);
-            $responses = $this->request($next, $deadline, followUp: $round > 0);
+            $responses = $this->request($next, $deadline, $attempted, followUp: $round > 0);
             if ($round === 0) {
                 $read = array_keys($responses);
             } else {
@@ -321,10 +422,7 @@ final class AiReview
                 $next[$key] = $lookup->finishWithAvailable($context, $notes, $reason);
             }
         }
-        $this->contextPending += count($gaps);
-        $this->contextGaps += array_fill_keys($gaps, true);
-
-        return [$read, $finished, $gaps];
+        return [$read, $finished, $gaps, $attempted];
     }
 
     private static function lookupLabel(mixed $request): string
@@ -350,7 +448,7 @@ final class AiReview
             : self::MAX_DISCOVERY_REQUESTS - ($this->requests - $this->verificationRequests);
     }
 
-    private function request(array $contexts, int $deadline, bool $followUp = false): array
+    private function request(array $contexts, int $deadline, array &$attempted, bool $followUp = false): array
     {
         if ($contexts === [] || hrtime(true) >= $deadline) {
             return [];
@@ -369,6 +467,7 @@ final class AiReview
             if ($remaining <= 0 || $this->callsLeft($verify) === 0) {
                 break;
             }
+            $attempted[$key] = true;
             $bytes = ContextBuilder::bytes($context);
             if ($bytes > $this->inputLimit) {
                 $this->error ??= 'The required review evidence exceeds the per-request input budget.';
@@ -395,6 +494,15 @@ final class AiReview
                 $this->error ??= $reason instanceof RuntimeException
                     ? ReviewText::clean($reason->getMessage(), 300) : 'The AI provider did not complete a review request.';
                 continue;
+            }
+            if ($contexts[$key]['review_pass'] === 'verify' && array_key_exists('confirmed_candidates', $review)) {
+                $numbers = $review['confirmed_candidates'];
+                $count = count($contexts[$key]['candidates']);
+                if ($review['findings'] !== [] || ! is_array($numbers) || ! array_is_list($numbers)
+                    || array_filter($numbers, fn ($number) => ! is_int($number) || $number < 1 || $number > $count)) {
+                    $this->error ??= 'The verifier did not return valid candidate numbers.';
+                    continue;
+                }
             }
             $reviews[$key] = $review;
             $this->model ??= isset($review['model']) ? ReviewText::clean($review['model'], 150) : null;

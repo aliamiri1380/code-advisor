@@ -66,6 +66,7 @@ final class ContextBuilder
             'review_rules' => ReviewText::clean($rules, min(2000, (int) ($budget * .08)))];
         if ($candidates) {
             $context['candidates'] = $candidates;
+            $context['verify_by_number'] = true;
         }
         $query = ReviewIndex::query($changed, $candidates);
         $referenceBytes = min((int) ($budget * .33), $budget - self::bytes($context));
@@ -92,7 +93,17 @@ final class ContextBuilder
                 $anchors[$candidate['path']][$candidate['line']] = true;
             }
         }
-        $paths = array_values(array_unique([...array_keys($anchors), ...$index->candidates($git, $head, $query, $changedPaths)]));
+        $ranked = $index->candidates($git, $head, $query, $changedPaths);
+        $inside = [];
+        foreach ($locations as $path => $visible) {
+            if (($index->head['files'][$path]['bytes'] ?? PHP_INT_MAX) <= self::MAX_FILE_BYTES) {
+                $inside[] = $path;
+                if (count($inside) === 2) {
+                    break;
+                }
+            }
+        }
+        $paths = array_values(array_unique([...array_keys($anchors), ...array_slice($ranked, 0, 1), ...$inside, ...$ranked]));
         $paths = array_map(strval(...), array_slice($paths, 0, 16));
         $blobs = array_column(array_intersect_key($index->head['files'], array_fill_keys($paths, true)), 'blob');
         if ($blobs === []) {
@@ -110,8 +121,15 @@ final class ContextBuilder
                 continue;
             }
             $lines = explode("\n", SecretScanner::redact(mb_scrub($text, 'UTF-8')));
-            $focus = isset($anchors[$path]) ? array_keys($anchors[$path]) : [$this->bestLine($lines, $query)];
+            $focus = match (true) {
+                isset($anchors[$path]) => array_keys($anchors[$path]),
+                isset($locations[$path]) => [$this->bestLine($lines, ['anchors' => $query['anchors'], 'words' => [], 'domains' => []], $locations[$path])],
+                default => [$this->bestLine($lines, $query, assignments: ReviewIndex::isPipeline($path) ? $query['pipeline_versions'] : []) ?? 1],
+            };
             foreach ($focus as $line) {
+                if ($line === null) {
+                    continue;
+                }
                 if (count($references) >= 40) {
                     break 2;
                 }
@@ -189,7 +207,7 @@ final class ContextBuilder
             && SecretScanner::redact($path) === $path;
     }
 
-    private function bestLine(array $lines, array $query): int
+    private function bestLine(array $lines, array $query, array $visible = [], array $assignments = []): ?int
     {
         $domainTerms = [];
         foreach (array_slice(array_keys($query['domains']), 0, 128) as $domain) {
@@ -198,25 +216,29 @@ final class ContextBuilder
         }
         $terms = array_keys($query['anchors'] + $domainTerms + array_slice($query['words'], 0, 16, true));
         if ($terms === []) {
-            return 1;
+            return null;
         }
         $pattern = '/\b(?:'.implode('|', array_map(fn ($term) => preg_quote($term, '/'), $terms)).')\b/i';
-        $best = 0;
+        $assignment = $assignments === [] ? null : '/^\h*(?:-\h+)?(?:export\h+)?(?:'.implode('|', array_keys($assignments)).')\h*[=:]/i';
+        $best = null;
         $bestScore = 0;
         foreach ($lines as $offset => $line) {
-            if (preg_match_all($pattern, $line, $matches)) {
+            if ($assignment !== null && preg_match($assignment, $line)) {
+                return $offset + 1;
+            }
+            if (! isset($visible[$offset + 1]) && preg_match_all($pattern, $line, $matches)) {
                 $score = 0;
                 foreach (array_unique(array_map(strtolower(...), $matches[0])) as $term) {
                     $score += isset($query['anchors'][$term]) ? 8 : (isset($domainTerms[$term]) ? 3 : 1);
                 }
                 if ($score > $bestScore) {
                     $bestScore = $score;
-                    $best = $offset;
+                    $best = $offset + 1;
                 }
             }
         }
 
-        return $best + 1;
+        return $best;
     }
 
     public static function sourceLines(array $context): array

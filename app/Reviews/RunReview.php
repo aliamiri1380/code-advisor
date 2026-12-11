@@ -13,9 +13,11 @@ use App\Workspace\Access;
 use CodeAdvisor\Review\GitRepository;
 use CodeAdvisor\Review\IndexStore;
 use CodeAdvisor\Review\ReviewEngine;
+use CodeAdvisor\Review\ReviewIndex;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
 use Throwable;
@@ -24,17 +26,26 @@ final class RunReview implements ShouldQueue
 {
     use Queueable;
 
+    private const AI_SETTINGS = ['ai_profile' => true, 'review_depth' => true, 'review_rules' => true, 'include_history' => true];
+
     public int $timeout = 225;
 
     public int $tries = 2;
 
-    public function __construct(public readonly string $runId) {}
+    public function __construct(public readonly string $runId, public readonly int $slice = 0) {}
 
     public function handle(ProviderRegistry $providers): void
     {
+        // Each slice has its own lock so the next job can start as soon as the checkpoint commits.
+        $slice = $this->slice ?? 0;
+        Cache::lock("review-run:{$this->runId}:$slice", 250)->get(fn () => $this->run($providers));
+    }
+
+    private function run(ProviderRegistry $providers): void
+    {
         $deadline = hrtime(true) + ReviewEngine::AI_TIME_LIMIT * 1_000_000_000;
         $run = ReviewRun::query()->with('repository.organization', 'repository.team', 'mergeRequest.connection')->find($this->runId);
-        if (! $run || ! in_array($run->status, ['queued', 'running'], true)) {
+        if (! $run || ! in_array($run->status, ['queued', 'running'], true) || ($run->progress['slice'] ?? 0) !== ($this->slice ?? 0)) {
             return;
         }
         $repository = $run->repository;
@@ -57,6 +68,17 @@ final class RunReview implements ShouldQueue
             $mr = $run->mergeRequest;
             $binding = $mr?->connection ?? $repository->gitlab;
             $actor = $run->input['gitlab_actor'] ?? null;
+            $saved = $run->progress;
+            $queued = $this->job !== null && $this->job->getConnectionName() !== 'sync';
+            $providerRevision = $providers->revision($repository->organization, $policy);
+            $signature = hash('sha256', json_encode([ReviewEngine::VERSION, ReviewIndex::VERSION,
+                array_intersect_key($policy, self::AI_SETTINGS), $ai, $security, $policy['scanners'],
+                $providerRevision, $binding?->id, $binding?->origin, $binding?->project_id], JSON_THROW_ON_ERROR));
+            if ($saved !== null && $saved['signature'] !== $signature) {
+                $this->finish($run, error: 'The review settings or AI provider changed before the review could resume.');
+
+                return;
+            }
             if ($mr) {
                 $client = new GitLabClient($binding);
                 $state = new GitLabState($binding, $client);
@@ -66,31 +88,50 @@ final class RunReview implements ShouldQueue
                     return;
                 }
                 $fresh = $state->refresh($mr->iid);
-                if (($run->input['delayed'] ?? false) && ($fresh->state !== 'opened' || $fresh->refs != $run->input['gitlab_refs'])) {
-                    $this->finish($run, error: 'The delayed merge request review was superseded.');
+                if (($saved !== null || ($run->input['delayed'] ?? false))
+                    && ($fresh->state !== 'opened' || $fresh->refs != $run->input['gitlab_refs'])) {
+                    $this->finish($run, error: 'The merge request review was superseded before it could continue.');
 
                     return;
                 }
-                $state->discussions($fresh);
+                if ($saved === null) {
+                    $state->discussions($fresh);
+                }
             }
             $git = ($mr || $run->source_path === '') ? (new GitLabMirror())->open($binding, $mr?->iid) : new GitRepository($run->source_path);
-            $history = $ai && $policy['include_history'] ? (new RepositoryMemory())->entries(
+            $history = $saved['history'] ?? ($ai && $policy['include_history'] ? (new RepositoryMemory())->entries(
                 $repository, $mr?->id, $git->changedPaths($run->base_sha, $run->head_sha),
-            ) : [];
+            ) : []);
             $index = new IndexStore(DB::connection()->getPdo(), 'repository:'.$repository->id);
             $reviewer = $ai ? $providers->reviewer($repository->organization, $policy) : null;
-            $result = (new ReviewEngine($reviewer, $index))->review(
-                $git, $run->base_sha, $run->head_sha, ai: $ai, security: $security,
-                contextBudget: min($run->input['context_budget'], ReviewPolicy::contextBudget($policy['review_depth'])), history: $history, pinnedBase: true,
-                rules: $policy['review_rules'], scanners: $policy['scanners'], deadline: $deadline,
-                mayReview: fn () => $this->aiStillAllowed($run, $repository, $policy, $binding?->id, $providers),
-            );
+            $allowed = fn () => $this->aiStillAllowed($run, $repository, $policy, $binding?->id, $providers, $providerRevision);
+            $progress = $policy['review_depth'] === 'compact' ? null : ($saved['engine'] ?? []);
+            $engine = new ReviewEngine($reviewer, $index);
+            do {
+                $result = $engine->review(
+                    $git, $run->base_sha, $run->head_sha, ai: $ai, security: $security,
+                    contextBudget: min($run->input['context_budget'], ReviewPolicy::contextBudget($policy['review_depth'])), history: $history, pinnedBase: true,
+                    rules: $policy['review_rules'], scanners: $policy['scanners'], deadline: $deadline,
+                    mayReview: $allowed, progress: $progress,
+                );
+                $deadline = hrtime(true) + ReviewEngine::AI_TIME_LIMIT * 1_000_000_000;
+            } while (! $queued && ($progress['pending'] ?? false));
             if ($ai && ! $reviewer && $result['stages']['ai'] === 'unavailable') {
                 $result['errors']['ai'] = 'Ask a workspace administrator to configure a permitted provider in Workspace settings → AI providers.';
             }
             $result['versions']['policy'] = ReviewPolicy::revision($policy);
             if ($mr && $actor && ! $client->canRequestReview($actor)) {
                 $this->finish($run, error: 'The GitLab author can no longer request reviews.');
+
+                return;
+            }
+            if ($progress !== null && $reviewer && ! $allowed()) {
+                $this->finish($run, error: 'Repository access or the AI settings changed during the review.');
+
+                return;
+            }
+            if ($progress['pending'] ?? false) {
+                $this->continueReview($run, $signature, $history, $progress);
 
                 return;
             }
@@ -106,6 +147,20 @@ final class RunReview implements ShouldQueue
         $this->finish($run, $result, git: $git);
     }
 
+    private function continueReview(ReviewRun $run, string $signature, array $history, array $progress): void
+    {
+        $slice = $this->slice ?? 0;
+        DB::transaction(function () use ($run, $signature, $history, $progress, $slice): void {
+            $current = ReviewRun::query()->lockForUpdate()->find($run->id);
+            if (! $current || $current->status !== 'running' || ($current->progress['slice'] ?? 0) !== $slice) {
+                return;
+            }
+            $current->update(['progress' => ['slice' => $slice + 1, 'signature' => $signature, 'history' => $history, 'engine' => $progress]]);
+            // The database queue insert and the checkpoint commit together.
+            Bus::dispatch((new self($run->id, $slice + 1))->onConnection($this->job->getConnectionName())->onQueue($this->job->getQueue())->beforeCommit());
+        }, 3);
+    }
+
     public function failed(?Throwable $exception): void
     {
         $run = ReviewRun::query()->find($this->runId);
@@ -119,7 +174,8 @@ final class RunReview implements ShouldQueue
         DB::transaction(function () use ($run, $result, $error, $git): void {
             $repository = Repository::query()->lockForUpdate()->find($run->repository_id);
             $current = ReviewRun::query()->lockForUpdate()->find($run->id);
-            if (! $repository || ! $current || ! in_array($current->status, ['queued', 'running'], true)) {
+            if (! $repository || ! $current || ! in_array($current->status, ['queued', 'running'], true)
+                || ($current->progress['slice'] ?? 0) !== ($this->slice ?? 0)) {
                 return;
             }
             $authorized = $this->authorized($current, $repository);
@@ -146,6 +202,7 @@ final class RunReview implements ShouldQueue
             $current->update([
                 'status' => $error !== null || ! $someWork ? 'failed' : ($incomplete ? 'partial' : 'completed'),
                 'result' => $result,
+                'progress' => null,
                 'error' => $error,
                 'cli_visible' => $authorized && $current->cli_visible && $policy['cli'],
                 'gitlab_status' => $publish ? 'pending' : 'skipped',
@@ -172,7 +229,7 @@ final class RunReview implements ShouldQueue
         return true;
     }
 
-    private function aiStillAllowed(ReviewRun $run, Repository $repository, array $policy, ?string $binding, ProviderRegistry $providers): bool
+    private function aiStillAllowed(ReviewRun $run, Repository $repository, array $policy, ?string $binding, ProviderRegistry $providers, string $providerRevision): bool
     {
         $fresh = Repository::query()->with(['organization', 'team', 'gitlab'])->find($repository->id);
         if (! $fresh || ! $this->authorized($run, $fresh)
@@ -181,14 +238,10 @@ final class RunReview implements ShouldQueue
         }
 
         $current = ReviewPolicy::effective($fresh)['values'];
-        $fields = array_fill_keys(['ai_profile', 'review_depth', 'review_rules', 'include_history'], true);
-        $providerFields = array_fill_keys(['ai_provider', 'ai_model', 'ai_base_url', 'ai_api_key'], true);
-
         return ($run->trigger !== 'gitlab_auto' || ($current['automatic_ai']
                 && ReviewPolicy::eligibleMergeRequest($current, $run->mergeRequest->target_branch, $run->mergeRequest->labels)))
             && $providers->isAvailable($fresh->organization, $current)
-            && array_intersect_key($policy, $fields) === array_intersect_key($current, $fields)
-            && array_intersect_key($repository->organization->getRawOriginal(), $providerFields)
-                === array_intersect_key($fresh->organization->getRawOriginal(), $providerFields);
+            && array_intersect_key($policy, self::AI_SETTINGS) === array_intersect_key($current, self::AI_SETTINGS)
+            && $providerRevision === $providers->revision($fresh->organization, $current);
     }
 }

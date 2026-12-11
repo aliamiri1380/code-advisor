@@ -49,7 +49,7 @@ The built-in `credentials` and `transport` scanners run without a model or execu
 
 AI review works through batches of the pinned diff and searches the repository for related callers, tests, schema, and contracts. During discovery and verification, the model can ask for a file excerpt, symbol, or line range from the same commit. Each batch gets up to two follow-up calls per pass, within the review’s existing time and call limits. Short notes carry source citations between calls. Only verified findings appear in results.
 
-**Review depth** sets the per-request input bound: Compact 6,000, Standard 12,000, Deep 24,000. Larger requested ranges are read in pages. The last available call asks for a final review using the evidence already supplied. If a lookup cannot finish, the run reports **Context incomplete** and can still publish independently verified findings. Coverage distinguishes reading the diff from returning a final review.
+**Review depth** sets the per-request input bound: Compact 6,000, Standard 12,000, Deep 24,000. Compact uses one time and request budget. Standard and Deep can continue in another job on the same pinned commits, keeping completed work. Findings appear when the run ends. A run that cannot finish a source lookup reports **Context incomplete** and can still return verified findings. Coverage distinguishes reading the diff from returning a final review.
 
 ## Review quickstart
 
@@ -62,7 +62,7 @@ codeadvisor review --worktree --security-only
 codeadvisor results <local-run-id>
 ```
 
-`--worktree` includes staged, unstaged, and non-ignored untracked files without changing the checkout. For a committed snapshot, use `codeadvisor review --target main --commit HEAD --security-only`. Results stay in local SQLite history. To run AI review, export the [provider variables](#configure-ai-and-scanner-stages) in your shell and omit `--security-only`.
+`--worktree` includes staged, unstaged, and non-ignored untracked files without changing the checkout. For a committed snapshot, use `codeadvisor review --target main --commit HEAD --security-only`. Results stay in local SQLite history. To run AI review, export the [provider variables](#configure-ai-and-scanner-stages) in your shell and omit `--security-only`. The CLI runs full reviews inline; use `--quick` for a single review budget.
 
 ### 2. Managed CLI with dashboard sync
 
@@ -99,4 +99,4 @@ npm run build
 python3 -m unittest discover -s benchmarks
 ```
 
-The [CodeRabbit pilot report](benchmarks/README.md) includes pinned GitHub and GitLab snapshots, saved runs, and source-blind automated scores. Live GitLab.com and self-hosted GitLab verification remains open.
+The [CodeRabbit benchmark](benchmarks/README.md) records current engine status separately from the archived v3 pilot, including its pinned GitHub and GitLab snapshots, saved runs, and source-blind scores. Live GitLab.com and self-hosted GitLab verification remains open.

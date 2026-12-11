@@ -78,6 +78,7 @@ $review = (new Command('review'))
     ->addOption('commit', null, InputOption::VALUE_REQUIRED, 'Head commit or ref (defaults to HEAD)')
     ->addOption('path', null, InputOption::VALUE_REQUIRED, 'Path to a local Git repository', getcwd())
     ->addOption('worktree', null, InputOption::VALUE_NONE, 'Include tracked and non-ignored uncommitted files')
+    ->addOption('quick', null, InputOption::VALUE_NONE, 'Run a shorter AI review with one time and request budget')
     ->addOption('security', null, InputOption::VALUE_NONE, 'Also run the security scanners')
     ->addOption('security-only', null, InputOption::VALUE_NONE, 'Run only the security scanners')
     ->addOption('sync', null, InputOption::VALUE_NONE, 'Upload this result to the bound repository dashboard')
@@ -100,13 +101,22 @@ $review = (new Command('review'))
         $target = $git->commit($input->getOption('target') ?? $remote['target'] ?? $git->configuredTarget());
         $useAi = ! $input->getOption('security-only');
         $provider = $useAi ? ($managed ? (($remote['ai_available'] ?? false) ? $managed : null) : localProvider()) : null;
-        $result = (new ReviewEngine($provider, $state->index))->review(
-            $snapshot?->git ?? $git, $target, $snapshot?->commit ?? $commit ?? 'HEAD',
-            ai: $useAi, security: $input->getOption('security') || $input->getOption('security-only'),
-            contextBudget: $remote['context_budget'] ?? 12000,
-            history: ($policy['include_history'] ?? true) ? $state->history($binding) : [],
-            rules: $policy['review_rules'] ?? '', scanners: $policy['scanners'] ?? ['credentials', 'transport'],
-        );
+        $source = $snapshot?->git ?? $git;
+        $head = $source->commit($snapshot?->commit ?? $commit ?? 'HEAD');
+        $base = $source->mergeBase($target, $head);
+        $quick = $input->getOption('quick') || ($policy['review_depth'] ?? null) === 'compact';
+        $progress = $quick ? null : [];
+        $history = ($policy['include_history'] ?? true) ? $state->history($binding) : [];
+        $engine = new ReviewEngine($provider, $state->index);
+        do {
+            $result = $engine->review(
+                $source, $base, $head, pinnedBase: true,
+                ai: $useAi, security: $input->getOption('security') || $input->getOption('security-only'),
+                contextBudget: $remote['context_budget'] ?? ($quick ? 6000 : 12000), history: $history,
+                rules: $policy['review_rules'] ?? '', scanners: $policy['scanners'] ?? ['credentials', 'transport'],
+                progress: $progress,
+            );
+        } while ($progress['pending'] ?? false);
         if ($managed) {
             $result['versions']['policy'] = hash('sha256', json_encode($policy, JSON_THROW_ON_ERROR));
             $current = $managed->policy()['policy'];

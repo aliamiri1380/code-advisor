@@ -1,6 +1,9 @@
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 
-from benchmark import github_position, gitlab_review, measures, score
+from benchmark import ROOT, github_position, gitlab_review, measures, prepare, read_json, score, write_json
 
 
 class BenchmarkTest(unittest.TestCase):
@@ -71,6 +74,45 @@ class BenchmarkTest(unittest.TestCase):
             score(key, judgments)
         judgments['reviewed_cases'] = ['change']
         self.assertIsNone(score(key, judgments)['held-out']['codeadvisor']['recall'])
+
+    def test_development_packet_does_not_need_a_held_out_run(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            base, head = 'a' * 40, 'b' * 40
+            fixture = {'id': 'receipt', 'split': 'development', 'git_url': 'https://example.test/receipt.git',
+                       'base': base, 'head': head, 'history_cutoff': '2026-01-01T00:00:00Z',
+                       'findings': [{'id': '42', 'path': 'Receipt.php', 'side': 'head', 'line': 12,
+                                     'text': 'CodeRabbit: The receipt no longer totals the order.'}]}
+            write_json(root / 'fixtures/receipt.json', fixture)
+            write_json(root / 'fixtures/report.json', {**fixture, 'id': 'report', 'split': 'held-out',
+                                                       'git_url': 'https://example.test/report.git'})
+            write_json(root / 'runs/receipt.json', {'base': base, 'head': head, 'findings': []})
+
+            prepare(root / 'fixtures', root / 'runs', root / 'output', 32019, split='development')
+
+            packet = json.loads((root / 'output/packet.json').read_text())
+            self.assertEqual(['receipt'], [case['id'] for case in packet['cases']])
+            self.assertEqual(['receipt'], [finding['case'] for finding in packet['findings']])
+            self.assertNotIn('CodeRabbit', packet['findings'][0]['text'])
+
+    def test_primary_comparison_rejects_replays_and_mixed_model_settings(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            case_id = 'smatchet-2635'
+            primary = read_json(ROOT / f'results/{case_id}.json')
+            for case in read_json(ROOT / 'cases.json')['cases']:
+                if case['split'] == 'development':
+                    name = f"{case['id']}.json"
+                    write_json(root / 'runs' / name, read_json(ROOT / 'results' / name))
+            variants = [
+                ({**primary, 'model': 'different-model'}, 'settings'),
+                ({**primary, 'benchmark': {'history_sha256': 'a' * 64}}, 'history replay'),
+            ]
+            for run, message in variants:
+                with self.subTest(message=message):
+                    write_json(root / f'runs/{case_id}.json', run)
+                    with self.assertRaisesRegex(ValueError, message):
+                        prepare(ROOT / 'fixtures', root / 'runs', root / 'output', 32019, split='development')
 
 
 if __name__ == '__main__':

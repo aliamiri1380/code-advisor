@@ -9,6 +9,7 @@ use CodeAdvisor\Review\IndexStore;
 use CodeAdvisor\Review\ReviewEngine;
 use CodeAdvisor\Review\WorktreeSnapshot;
 use PDO;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
 use Tests\Support\GitFixture;
@@ -289,6 +290,209 @@ final class ReviewEngineTest extends TestCase
         self::assertGreaterThan(0, $result['context']['context_followups']);
         self::assertLessThanOrEqual(12, $result['context']['ai_requests'] - $result['context']['verification_requests']);
         self::assertSame(['z-last.php'], array_column($result['findings'], 'path'));
+    }
+
+    public function test_full_review_resumes_discovery_and_verification_without_repeating_finished_batches(): void
+    {
+        $git = new GitRepository($this->repository);
+        $base = $git->commit('HEAD');
+        $paths = [];
+        foreach (range(1, 18) as $number) {
+            $path = sprintf('unit-%02d.php', $number);
+            $paths[] = $path;
+            file_put_contents($this->repository.'/'.$path,
+                "<?php\n".str_repeat("// Existing callers expect the calculated amount to be returned.\n", 32)."return 0;\n");
+        }
+        GitFixture::git($this->repository, 'add', '.');
+        GitFixture::git($this->repository, 'commit', '-qm', 'Several batches of return values');
+        $head = $git->commit('HEAD');
+        $reviewer = new class implements AiReviewer
+        {
+            public array $calls = ['discover' => [], 'verify' => []];
+
+            public function review(array $context): array
+            {
+                $pass = $context['review_pass'];
+                $path = $context['changed'][0]['path'];
+                $this->calls[$pass][] = $path;
+
+                return ['summary' => 'Checked return values.', 'usage' => ['input_tokens' => 5], 'findings' => $context['candidates'] ?? [[
+                    'path' => $path, 'line' => 34, 'evidence' => 'return 0;', 'severity' => 'high',
+                    'title' => 'Incorrect return value', 'description' => 'Callers receive zero instead of the calculated amount.',
+                ]]];
+            }
+        };
+
+        $quick = (new ReviewEngine($reviewer))->review($git, $base, $head, contextBudget: 6000, pinnedBase: true);
+        self::assertSame('partial', $quick['stages']['ai']);
+        $reviewer->calls = ['discover' => [], 'verify' => []];
+
+        $progress = [];
+        for ($slice = 0; $slice < 10; $slice++) {
+            $result = (new ReviewEngine($reviewer))->review($git, $base, $head, contextBudget: 6000, pinnedBase: true, progress: $progress);
+            if ($slice === 0) {
+                self::assertTrue($progress['pending']);
+                self::assertSame('partial', $result['stages']['ai']);
+            }
+            if (! $progress['pending']) {
+                break;
+            }
+            $progress = json_decode(json_encode($progress, JSON_THROW_ON_ERROR), true, flags: JSON_THROW_ON_ERROR);
+        }
+
+        self::assertSame('completed', $result['stages']['ai']);
+        self::assertSame(18, $result['context']['changed_reviewed']);
+        self::assertSame(18, $result['context']['concluded_batches']);
+        self::assertSame(0, $result['context']['verification_pending']);
+        self::assertSame([], $result['errors']);
+        self::assertSame($paths, array_column($result['findings'], 'path'));
+        self::assertSame(['discover' => $paths, 'verify' => $paths], $reviewer->calls);
+        self::assertSame(180, $result['usage']['input_tokens']);
+        self::assertSame(36, $result['context']['ai_requests']);
+    }
+
+    #[TestWith([[2, 2], 'completed'])]
+    #[TestWith([[2, 3], 'partial'])]
+    public function test_verification_returns_original_candidates_only_by_valid_number(array $numbers, string $stage): void
+    {
+        $description = str_repeat('Existing callers use the returned total. ', 20).'Zero is printed on the receipt.';
+        $reviewer = new class($numbers, $description) implements AiReviewer
+        {
+            public function __construct(private array $numbers, private string $description) {}
+
+            public function review(array $context): array
+            {
+                if ($context['review_pass'] === 'verify') {
+                    return ['summary' => 'Checked the supplied candidates.', 'findings' => [],
+                        'confirmed_candidates' => ($context['candidates'][1]['description'] ?? '') === $this->description ? $this->numbers : []];
+                }
+
+                return ['summary' => 'Checked receipt.', 'findings' => [[
+                    'path' => 'Checkout.php', 'line' => 2, 'evidence' => 'total()', 'severity' => 'medium',
+                    'title' => 'Another candidate', 'description' => 'A separate claim for the verifier to reject.',
+                ], [
+                    'path' => 'Checkout.php', 'line' => 2, 'evidence' => 'return 0;', 'severity' => 'medium',
+                    'title' => 'Receipts show zero', 'description' => $this->description,
+                ]]];
+            }
+        };
+
+        $result = (new ReviewEngine($reviewer))->review(new GitRepository($this->repository), 'main');
+
+        self::assertSame($stage, $result['stages']['ai']);
+        self::assertSame($stage === 'completed' ? ['Receipts show zero'] : [], array_column($result['findings'], 'title'));
+        self::assertSame($stage === 'completed' ? [$description] : [], array_column($result['findings'], 'description'));
+        self::assertSame($stage === 'completed' ? 0 : 2, $result['context']['verification_pending']);
+    }
+
+    public function test_large_full_review_keeps_the_highest_severity_findings_when_results_reach_the_limit(): void
+    {
+        $body = '';
+        foreach (range(1, 27) as $number) {
+            $body .= sprintf("// A separate receipt formatting rule for daily sales, identified by row %02d.\n", $number);
+        }
+        file_put_contents($this->repository.'/first.php', $body);
+        file_put_contents($this->repository.'/last.php', $body);
+        GitFixture::git($this->repository, 'add', '.');
+        GitFixture::git($this->repository, 'commit', '-qm', 'Add receipt formatting rules');
+        $provider = new class implements AiReviewer
+        {
+            public function review(array $context): array
+            {
+                if ($context['review_pass'] === 'verify') {
+                    return ['summary' => 'Checked the receipt.', 'findings' => $context['candidates']];
+                }
+                $findings = [];
+                foreach (ContextBuilder::sourceLines(['changed' => $context['changed'], 'references' => []]) as $path => $lines) {
+                    foreach ($lines as $line => $text) {
+                        if (! in_array($path, ['first.php', 'last.php'], true)) {
+                            continue;
+                        }
+                        $findings[] = ['path' => $path, 'line' => $line, 'evidence' => $text,
+                            'severity' => $path === 'last.php' && $line === 27 ? 'high' : 'low',
+                            'title' => 'Incorrect formatting', 'description' => 'The formatting of this row is incorrect.'];
+                    }
+                }
+
+                return ['summary' => 'Checked the receipt.', 'findings' => $findings];
+            }
+        };
+
+        $git = new GitRepository($this->repository);
+        $engine = new ReviewEngine($provider);
+        $progress = [];
+        do {
+            $result = $engine->review($git, 'HEAD^', contextBudget: 6000, progress: $progress);
+        } while ($progress['pending']);
+
+        self::assertSame('partial', $result['stages']['ai']);
+        self::assertSame(0, $result['context']['verification_pending']);
+        self::assertCount(50, $result['findings']);
+        self::assertContains('high', array_column($result['findings'], 'severity'));
+        self::assertStringContainsString('54', $result['errors']['ai']);
+    }
+
+    public function test_discovery_sees_unchanged_callers_in_the_same_file_outside_the_diff(): void
+    {
+        $path = $this->repository.'/Payment.php';
+        $prefix = "<?php\nfunction printReceipt() { echo calculateFinalAmount(); }\n".str_repeat("// Unrelated output formatting.\n", 40);
+        file_put_contents($path, $prefix."function calculateFinalAmount() { return 20; }\n");
+        GitFixture::git($this->repository, 'add', '.');
+        GitFixture::git($this->repository, 'commit', '-qm', 'Add receipt calculation and caller');
+        file_put_contents($path, $prefix."function calculateFinalAmount() { return 0; }\n");
+        GitFixture::git($this->repository, 'commit', '-qam', 'Change the calculation');
+        $reviewer = new class implements AiReviewer
+        {
+            public function review(array $context): array
+            {
+                $source = ContextBuilder::sourceLines($context);
+                return ['summary' => 'Checked receipt.', 'findings' => isset($source['Payment.php'][2]) ? [[
+                    'path' => 'Payment.php', 'line' => 2, 'evidence' => 'echo calculateFinalAmount();', 'severity' => 'high',
+                    'title' => 'Prints the wrong receipt total', 'description' => 'The unchanged receipt now prints zero.',
+                ]] : []];
+            }
+        };
+
+        $result = (new ReviewEngine($reviewer))->review(new GitRepository($this->repository), 'HEAD^', contextBudget: 6000);
+
+        self::assertSame(['Prints the wrong receipt total'], array_column($result['findings'], 'title'));
+        self::assertSame(2, $result['findings'][0]['line']);
+    }
+
+    public function test_dependency_version_changes_retrieve_the_pinned_ci_publishing_rule(): void
+    {
+        mkdir($this->repository.'/.gitlab/ci', 0700, true);
+        $pipeline = $this->repository.'/.gitlab/ci/packages.yml';
+        file_put_contents($pipeline, str_repeat("# Shared job defaults and runner settings.\n", 45)
+            ."publish:\n  script:\n    - BILLING_SDK_VERSION=\"\$REVISION\"\n    - mvn deploy -Drevision=\"\$BILLING_SDK_VERSION\"\n"
+            .str_repeat("    # Unrelated reporting settings.\n", 12)."    - echo \"\$BILLING_SDK_VERSION is a SNAPSHOT\"\n");
+        $pom = $this->repository.'/pom.xml';
+        file_put_contents($pom, "<project>\n  <billing-sdk.version>1.2.0</billing-sdk.version>\n</project>\n");
+        GitFixture::git($this->repository, 'add', '.');
+        GitFixture::git($this->repository, 'commit', '-qm', 'Add consumer dependency and publishing job');
+        file_put_contents($pom, "<project>\n  <billing-sdk.version>1.2.0-MR-9-SNAPSHOT</billing-sdk.version>\n</project>\n");
+        GitFixture::git($this->repository, 'commit', '-qam', 'Pin the dependency to a merge request version');
+        file_put_contents($pipeline, "# Dirty checkout: does not belong to the review.\n");
+        $reviewer = new class implements AiReviewer
+        {
+            public function review(array $context): array
+            {
+                $source = ContextBuilder::sourceLines($context);
+                $publishesReleaseVersion = str_contains($source['.gitlab/ci/packages.yml'][48] ?? '', 'BILLING_SDK_VERSION="$REVISION"');
+                if ($context['review_pass'] === 'verify') {
+                    return ['summary' => 'Checked the dependency pin.', 'findings' => [], 'confirmed_candidates' => $publishesReleaseVersion ? [1] : []];
+                }
+
+                return ['summary' => 'Checked the dependency pin.', 'findings' => $publishesReleaseVersion ? [[
+                    'path' => 'pom.xml', 'line' => 2, 'evidence' => '<billing-sdk.version>1.2.0-MR-9-SNAPSHOT', 'severity' => 'medium',
+                    'title' => 'Release build can no longer resolve the SDK', 'description' => 'Publishing uses the release revision; consumers now require an MR-specific version.',
+                ]] : []];
+            }
+        };
+
+        $result = (new ReviewEngine($reviewer))->review(new GitRepository($this->repository), 'HEAD^', contextBudget: 6000);
+
+        self::assertSame(['Release build can no longer resolve the SDK'], array_column($result['findings'], 'title'));
     }
 
     public function test_verification_cannot_replace_a_candidate_with_another_claim_on_the_same_line(): void

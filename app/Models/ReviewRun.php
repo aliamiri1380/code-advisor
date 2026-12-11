@@ -12,11 +12,12 @@ final class ReviewRun extends Model
 
     protected $guarded = ['id'];
 
-    protected $hidden = ['source_path', 'input', 'requested_by', 'trigger_key'];
+    protected $hidden = ['source_path', 'input', 'requested_by', 'trigger_key', 'progress'];
 
     protected function casts(): array
     {
-        return ['dashboard_visible' => 'boolean', 'cli_visible' => 'boolean', 'verified' => 'boolean', 'input' => 'array', 'result' => 'array', 'policy' => 'array'];
+        return ['dashboard_visible' => 'boolean', 'cli_visible' => 'boolean', 'verified' => 'boolean', 'input' => 'array',
+            'result' => 'array', 'policy' => 'array', 'progress' => 'encrypted:array'];
     }
 
     public function repository(): BelongsTo

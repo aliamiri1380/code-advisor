@@ -1,6 +1,16 @@
-# CodeRabbit comparison pilot
+# CodeRabbit benchmark
 
-On December 9–10, 2026, CodeAdvisor reviewed five pinned changes across four repositories. The selected CodeRabbit reviews contained **39 archived candidates** (38 inline, one outside the diff). Source-blind automated reviewers judged 19 actionable. CodeAdvisor accepted **zero findings**, and its AI coverage was partial on four cases.
+## Current engine status
+
+The published scores below are for **CodeAdvisor engine v3, index v3, and Qwen2.5-Coder 3B**. [Engine v9](../packages/review/src/ReviewEngine.php) has no adjudicated accuracy score yet.
+
+With a scripted reviewer, v9 covered all diff batches on all four development changes at both Standard and Deep. Documenso #1141 went from **24/41 files** at Standard and **36/41** at Deep on v8 to **41/41** at both depths. Standard finished all 34 batches across four slices; Deep finished all 18 across two. The scripted reviewer returned a final answer for each batch without asking for more context or proposing findings. This measures diff coverage only.
+
+The quality target is to at least match CodeRabbit on **actionable precision and distinct-issue recall** on the same pinned, repository-disjoint held-out changes, with critical and high-severity misses reported separately. Use the development cases to diagnose missed diffs, missing source context, discovery misses, and verification rejections. Freeze the engine and model settings before held-out scoring, and use fresh source-blind adjudication for new findings. The pilot's single held-out change is too small for a general parity claim.
+
+## Archived pilot: engine v3
+
+On December 9–10, 2026, CodeAdvisor v3 reviewed five pinned changes across four repositories. The selected CodeRabbit reviews contained **39 archived candidates** (38 inline, one outside the diff). Source-blind automated reviewers judged 19 actionable. CodeAdvisor v3 accepted **zero findings**, and its AI coverage was partial on four cases.
 
 | Case and actual CodeRabbit review | Split | Diff: files / added / removed | CodeRabbit candidates | CodeAdvisor findings | AI / scanner coverage | CodeAdvisor elapsed | Model tokens in / out |
 | --- | --- | ---: | ---: | ---: | --- | ---: | ---: |
@@ -69,7 +79,9 @@ python3 benchmarks/benchmark.py normalize "$archive_dir" "$clone_dir" "$fixture_
 diff -r benchmarks/fixtures "$fixture_dir"
 ```
 
-To rerun CodeAdvisor, use the [pinned GGUF revision](https://huggingface.co/Qwen/Qwen2.5-Coder-3B-Instruct-GGUF/tree/f74adce6aa16316c625447af059dbebe4983757c), verify its SHA-256 against the manifest, and serve it through the named llama.cpp build. Run each case through the PHP runner with Composer dependencies and PDO SQLite installed:
+For new comparisons, configure an authorized OpenAI-compatible benchmark endpoint and a fixed model revision using `CODEADVISOR_AI_BASE_URL`, `CODEADVISOR_AI_MODEL`, and `CODEADVISOR_AI_KEY`. Record the engine commit and keep the endpoint, model, and context budget fixed across the comparison. Save new runs outside `benchmarks/results/`, which contains the v3 runs used to reproduce the archived scores. The PHP runner requires Composer dependencies and PDO SQLite and records the model settings with the result.
+
+To rerun using the pilot model, use the [pinned GGUF revision](https://huggingface.co/Qwen/Qwen2.5-Coder-3B-Instruct-GGUF/tree/f74adce6aa16316c625447af059dbebe4983757c), verify its SHA-256 against the manifest, and serve it through the named llama.cpp build:
 
 ```sh
 llama-server --host 127.0.0.1 --port 18163 -m "$gguf" -c 16384 -np 1 \
@@ -95,6 +107,8 @@ Use `normalize --manifest` to supply a different case list. For GitLab, record t
 
 ## Blind adjudication
 
+This command prepares the archived v3 packet. For development, use `prepare --split development` and pass the new run directory in place of `benchmarks/results`; no held-out run is needed. Use `--split held-out` only after freezing the engine and model settings. Packet preparation checks pinned refs, rejects mixed run settings, and keeps history replays out of the primary comparison.
+
 ```sh
 umask 077
 keyed_dir=$(mktemp -d)
@@ -111,7 +125,7 @@ After receiving the completed verdicts, run:
 python3 benchmarks/benchmark.py score "$keyed_dir/key.json" reviewed-verdicts.json
 ```
 
-The scorer requires a verdict for every candidate and confirmation that every case was inspected. It reports actionable precision, distinct-issue recall, duplicate and non-actionable findings, critical/high misses, and unchanged-code evidence separately for development and held-out cases. A metric with no denominator is `null`.
+The scorer requires a verdict for every candidate and confirmation that every case was inspected. Generate a new packet and verdicts for a new set of runs; the saved verdicts apply to the archived v3 packet. The scorer reports actionable precision, distinct-issue recall, duplicate and non-actionable findings, critical/high misses, and unchanged-code evidence separately for development and held-out cases. A metric with no denominator is `null`.
 
 To reproduce the saved automated scores using the default packet seed:
 

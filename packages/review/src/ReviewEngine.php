@@ -7,7 +7,7 @@ use RuntimeException;
 
 final class ReviewEngine
 {
-    public const VERSION = '8';
+    public const VERSION = '9';
 
     public const PROMPT_OVERHEAD = 600;
 
@@ -22,6 +22,7 @@ final class ReviewEngine
 
     public function __construct(private readonly ?AiReviewer $reviewer = null, private readonly ?IndexStore $store = null) {}
 
+    /** Pass an empty progress array for a full review, then reuse it while pending is true. */
     public function review(
         GitRepository $git,
         string $target,
@@ -35,11 +36,22 @@ final class ReviewEngine
         array $scanners = ['credentials', 'transport'],
         ?int $deadline = null,
         ?Closure $mayReview = null,
+        ?array &$progress = null,
     ): array {
         $started = hrtime(true);
         $deadline ??= $started + self::AI_TIME_LIMIT * 1_000_000_000;
         $head = $git->commit($head);
         $base = $pinnedBase ? $git->commit($target) : $git->mergeBase($target, $head);
+        $contextBudget = max(2000, min($contextBudget, 48000));
+        if ($progress !== null) {
+            $progress['pending'] = false;
+            $identity = hash('sha256', ReviewPrompt::encode([self::VERSION, ReviewIndex::VERSION, $base, $head,
+                $ai, $security, $contextBudget, $history, $rules, $scanners]));
+            if (isset($progress['identity']) && $progress['identity'] !== $identity) {
+                throw new RuntimeException('Pinned review inputs changed before the review could resume.');
+            }
+            $progress['identity'] = $identity;
+        }
         $index = new ReviewIndex($git, $base, $head, $this->store);
         $tree = array_map(fn ($file) => $file['bytes'], $index->head['files']);
         $baseTree = $index->base['files'];
@@ -52,7 +64,7 @@ final class ReviewEngine
             'versions' => ['engine' => self::VERSION, 'index' => ReviewIndex::VERSION],
         ];
 
-        $patches = $this->patches($git, $base, $head, $paths, $tree, $baseTree, $ai && $this->reviewer !== null, $security);
+        $patches = $this->patches($git, $base, $head, $paths, $tree, $baseTree, $ai && $this->reviewer !== null, $security, $progress !== null);
         $scannerPatches = $patches['security'];
         $result['context']['omitted'] = count($paths) - count($security ? $scannerPatches : $patches['ai']);
         if ($security) {
@@ -92,7 +104,7 @@ final class ReviewEngine
 
         try {
             return (new AiReview($this->reviewer, $deadline, $mayReview))->run(
-                $git, $head, $index, $patches['ai'], $result, max(2000, min($contextBudget, 48000)), $history, $rules,
+                $git, $head, $index, $patches['ai'], $result, $contextBudget, $history, $rules, $progress,
             );
         } catch (RuntimeException $exception) {
             $result['stages']['ai'] = 'failed';
@@ -102,11 +114,17 @@ final class ReviewEngine
         return $result;
     }
 
-    private function patches(GitRepository $git, string $base, string $head, array $paths, array $tree, array $baseTree, bool $ai, bool $security): array
+    private function patches(GitRepository $git, string $base, string $head, array $paths, array $tree, array $baseTree, bool $ai, bool $security, bool $full): array
     {
         $patches = ['ai' => [], 'security' => []];
         $remaining = self::MAX_DIFF_BYTES;
-        foreach (array_slice($paths, 0, $ai ? self::MAX_AI_FILES : self::MAX_SCAN_FILES) as $offset => $path) {
+        if (! $ai || ! $full) {
+            $paths = array_slice($paths, 0, $ai ? self::MAX_AI_FILES : self::MAX_SCAN_FILES);
+        }
+        foreach ($paths as $offset => $path) {
+            if ($remaining === 0 && $offset >= self::MAX_SCAN_FILES) {
+                break;
+            }
             if (! isset($tree[$path]) && ! isset($baseTree[$path])) {
                 continue;
             }

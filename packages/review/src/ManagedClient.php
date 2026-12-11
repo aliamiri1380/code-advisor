@@ -3,6 +3,7 @@
 namespace CodeAdvisor\Review;
 
 use GuzzleHttp\Client;
+use GuzzleHttp\HandlerStack;
 use GuzzleHttp\Promise\PromiseInterface;
 use JsonException;
 use Psr\Http\Message\ResponseInterface;
@@ -16,7 +17,7 @@ final class ManagedClient implements ConcurrentAiReviewer
 
     public readonly string $binding;
 
-    public function __construct(string $server, int $repository, ?string $token = null)
+    public function __construct(string $server, int $repository, ?string $token = null, ?HandlerStack $handler = null)
     {
         $server = rtrim($server, '/');
         $url = parse_url($server);
@@ -31,6 +32,7 @@ final class ManagedClient implements ConcurrentAiReviewer
             throw new RuntimeException('An authorized CodeAdvisor repository token is required.');
         }
         $this->http = new Client([
+            ...($handler === null ? [] : ['handler' => $handler]),
             'base_uri' => $server.'/api/cli/repositories/'.$repository.'/',
             'headers' => ['Accept' => 'application/json', 'Authorization' => 'Bearer '.$token],
             'http_errors' => false, 'allow_redirects' => false, 'connect_timeout' => 8, 'timeout' => 70,
@@ -89,15 +91,30 @@ final class ManagedClient implements ConcurrentAiReviewer
         return $this->requestAsync($method, $path, $data, 70)->wait();
     }
 
-    private function requestAsync(string $method, string $path, ?array $data, float $timeout): PromiseInterface
+    private function requestAsync(string $method, string $path, ?array $data, float $timeout, ?int $retryDelay = null): PromiseInterface
     {
         $options = ['connect_timeout' => min(8, $timeout), 'timeout' => min(70, $timeout)];
+        if ($retryDelay !== null) {
+            $options['delay'] = $retryDelay * 1000;
+        }
         if ($data !== null) {
             $options['headers'] = ['Content-Type' => 'application/json'];
             $options['body'] = ReviewPrompt::encode($data);
         }
 
-        return $this->http->requestAsync($method, $path, $options)->then($this->response(...), static function (): never {
+        $started = hrtime(true);
+
+        return $this->http->requestAsync($method, $path, $options)->then(function (ResponseInterface $response) use ($method, $path, $data, $timeout, $retryDelay, $started): array|PromiseInterface {
+            if ($path === 'ai' && $retryDelay === null && $response->getStatusCode() === 429) {
+                $after = $response->getHeaderLine('Retry-After');
+                $remaining = $timeout - (hrtime(true) - $started) / 1e9;
+                if (preg_match('/\A[0-9]{1,2}\z/', $after) && (int) $after <= 60 && $remaining > (int) $after + 1) {
+                    return $this->requestAsync($method, $path, $data, $remaining - (int) $after, (int) $after);
+                }
+            }
+
+            return $this->response($response);
+        }, static function (): never {
             throw new RuntimeException('Could not read the CodeAdvisor server response.');
         });
     }

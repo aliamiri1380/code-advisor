@@ -51,6 +51,9 @@ final class AnthropicReviewer implements ConcurrentAiReviewer
                     'type' => 'object', 'required' => ['summary', 'findings'], 'additionalProperties' => false,
                     'properties' => [
                         'summary' => ['type' => 'string'],
+                        ...(($context['verify_by_number'] ?? false) ? [
+                            'confirmed_candidates' => ['type' => 'array', 'items' => ['type' => 'integer']],
+                        ] : []),
                         ...(isset($context['can_request_context']) ? [
                             'context_incomplete' => ['type' => 'boolean'], 'missing_evidence' => ['type' => 'string'],
                         ] : []),

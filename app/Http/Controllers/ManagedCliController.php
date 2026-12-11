@@ -83,6 +83,7 @@ final class ManagedCliController
         abort_unless(is_array($input), 422);
         $context = Validator::make($input, [
             'review_pass' => 'sometimes|required|in:discover,verify',
+            'verify_by_number' => 'sometimes|boolean|prohibited_unless:review_pass,verify',
             'can_request_context' => 'sometimes|boolean',
             'unavailable_context' => 'sometimes|required|string|max:200',
             'evidence_notes' => 'sometimes|array|list|max:4', 'evidence_notes.*' => 'array:path,line,evidence,note',

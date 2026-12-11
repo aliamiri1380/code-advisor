@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parent
 HUNK = re.compile(r'^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@')
 TOOLS = ('codeadvisor', 'coderabbit')
 SEVERITIES = ('critical', 'high', 'medium', 'low')
+SPLITS = ('development', 'held-out')
 
 
 def read_json(path):
@@ -161,15 +162,26 @@ def normalize(case, archives, repositories):
     return {**case, 'forge': forge, 'patch_sha256': digest, **review}
 
 
-def prepare(fixtures, runs, output, seed):
+def prepare(fixtures, runs, output, seed, split=None):
     public_cases = []
     candidates = []
+    settings = None
     for path in sorted(fixtures.glob('*.json')):
         case = read_json(path)
+        if split is not None and case['split'] != split:
+            continue
         case_id = case['id']
         run = read_json(runs / path.name)
         if (case['base'], case['head']) != (run['base'], run['head']):
             raise ValueError(f'CodeAdvisor reviewed a different snapshot for {case_id}')
+        context = run.get('context', {})
+        benchmark = run.get('benchmark', {})
+        if benchmark.get('history_sha256') or context.get('history_count', 0):
+            raise ValueError(f'Keep the history replay for {case_id} separate from the primary comparison')
+        run_settings = (run.get('versions'), benchmark or (run.get('model'), context.get('budget')))
+        if settings is not None and run_settings != settings:
+            raise ValueError(f'CodeAdvisor engine or model settings differ for {case_id}')
+        settings = run_settings
         public_cases.append({field: case[field] for field in ('id', 'split', 'git_url', 'base', 'head', 'history_cutoff')})
         for finding in case['findings']:
             candidates.append(('coderabbit', case_id, finding))
@@ -264,6 +276,7 @@ def main():
     prepare_args.add_argument('runs', type=Path)
     prepare_args.add_argument('output', type=Path)
     prepare_args.add_argument('--seed', type=int, default=32019)
+    prepare_args.add_argument('--split', choices=SPLITS, help='Include only cases in the selected split')
     score_args = commands.add_parser('score')
     score_args.add_argument('key', type=Path)
     score_args.add_argument('verdicts', type=Path)
@@ -273,7 +286,7 @@ def main():
             for case in read_json(args.manifest)['cases']:
                 write_json(args.fixtures / (case['id'] + '.json'), normalize(case, args.archives, args.repositories))
         elif args.command == 'prepare':
-            prepare(args.fixtures, args.runs, args.output, args.seed)
+            prepare(args.fixtures, args.runs, args.output, args.seed, args.split)
         else:
             print(json.dumps(score(read_json(args.key), read_json(args.verdicts)), indent=2))
     except (KeyError, ValueError, OSError, subprocess.CalledProcessError) as error:

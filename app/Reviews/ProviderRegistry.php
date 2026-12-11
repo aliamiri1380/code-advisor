@@ -56,6 +56,15 @@ final class ProviderRegistry
             inputPrice: (float) ($entry['input_price'] ?? 0), outputPrice: (float) ($entry['output_price'] ?? 0));
     }
 
+    public function revision(Organization $organization, array $policy): string
+    {
+        $fields = array_fill_keys(['ai_provider', 'ai_model', 'ai_base_url', 'ai_api_key'], true);
+        $settings = $organization->ai_provider !== null ? array_intersect_key($organization->getRawOriginal(), $fields)
+            : ($this->sharedProfiles()[$policy['ai_profile']] ?? []);
+
+        return hash_hmac('sha256', json_encode($settings, JSON_THROW_ON_ERROR), (string) config('app.key'));
+    }
+
     private function sharedProfiles(): array
     {
         if (! config('codeadvisor.allow_shared_ai')) {
