@@ -254,6 +254,43 @@ final class ReviewEngineTest extends TestCase
         self::assertSame([], $result['findings']);
     }
 
+    public function test_early_context_lookups_do_not_prevent_reviewing_later_diff_batches(): void
+    {
+        $contents = "<?php\n".str_repeat("// Separate context for the allocated review budget.\n", 38)."return 0;\n";
+        foreach (range(1, 9) as $number) {
+            file_put_contents($this->repository."/unit-$number.php", $contents);
+        }
+        file_put_contents($this->repository.'/z-last.php', $contents);
+        GitFixture::git($this->repository, 'add', '.');
+        GitFixture::git($this->repository, 'commit', '-qm', 'Add several batches of changes');
+
+        $reviewer = new class implements AiReviewer
+        {
+            public function review(array $context): array
+            {
+                $response = ['summary' => 'Checked the changes.', 'findings' => []];
+                if ($context['review_pass'] === 'verify') {
+                    return array_replace($response, ['findings' => $context['candidates']]);
+                }
+                if (in_array('z-last.php', array_column($context['changed'], 'path'), true)) {
+                    return array_replace($response, ['findings' => [[
+                        'path' => 'z-last.php', 'line' => 40, 'evidence' => 'return 0;', 'severity' => 'high',
+                        'title' => 'Missing final total', 'description' => 'The final total is replaced with zero.',
+                    ]]]);
+                }
+
+                return $context['can_request_context'] ? $response + ['context_request' => ['path' => 'receipt.php']] : $response;
+            }
+        };
+
+        $result = (new ReviewEngine($reviewer))->review(new GitRepository($this->repository), 'main', contextBudget: 6000);
+
+        self::assertSame(12, $result['context']['changed_reviewed']);
+        self::assertGreaterThan(0, $result['context']['context_followups']);
+        self::assertLessThanOrEqual(12, $result['context']['ai_requests'] - $result['context']['verification_requests']);
+        self::assertSame(['z-last.php'], array_column($result['findings'], 'path'));
+    }
+
     public function test_verification_cannot_replace_a_candidate_with_another_claim_on_the_same_line(): void
     {
         $reviewer = new class implements AiReviewer

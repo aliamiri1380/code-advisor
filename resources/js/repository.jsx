@@ -219,8 +219,9 @@ export function Repository({ repository, organization, page, detail, reloadWorks
                 if (!detail) return <ReviewHistory runs={data.runs} runUrl={(id) => link('reviews', id)} onReview={onReview} />;
                 const run = data.runs.find(({ id }) => id === detail);
                 return run ? <>
-                    <PageHeader title="Review result" description={date(run.created_at)} meta={<><Status value={run.status} /> <code>{run.base_sha.slice(0, 8)} → {run.head_sha.slice(0, 8)}</code></>} />
-                    <Panel><RunResult run={run} issueUrl={issueUrl} /></Panel>
+                    <PageHeader title="Review result" description={date(run.created_at)} meta={<><Status value={run.status} />
+                        <code title={`${run.base_sha} → ${run.head_sha}`}>{run.base_sha.slice(0, 8)} → {run.head_sha.slice(0, 8)}</code></>} />
+                    <Panel><RunResult run={run} issueUrl={issueUrl} repositoryPath={path} /></Panel>
                 </> : <Panel><EmptyState title="Review not in recent history">This run may be older than the dashboard’s 30 most recent runs or no longer visible.</EmptyState></Panel>;
             }
             case 'merge-requests':

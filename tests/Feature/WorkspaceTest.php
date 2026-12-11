@@ -2,6 +2,9 @@
 
 namespace Tests\Feature;
 
+use App\Models\Repository;
+use App\Models\ReviewRun;
+use App\Reviews\IssueTracker;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\Support\GitFixture;
 use Tests\TestCase;
@@ -72,6 +75,58 @@ final class WorkspaceTest extends TestCase
         } finally {
             GitFixture::remove($git);
         }
+    }
+
+    public function test_review_shows_an_open_finding_verified_by_another_visible_run_of_the_same_comparison(): void
+    {
+        [$organization, $repository] = $this->createRepository();
+        $url = "/api/organizations/$organization/repositories/$repository";
+        $repo = Repository::query()->findOrFail($repository);
+        $base = str_repeat('a', 40);
+        $head = str_repeat('b', 40);
+        $record = function (array $files, array $attributes = []) use ($repo, $base, $head): ReviewRun {
+            $run = $repo->runs()->create($attributes + [
+                'requested_by' => auth()->id(), 'status' => 'completed', 'source_path' => '', 'input' => ['ai' => true],
+                'base_sha' => $base, 'head_sha' => $head, 'dashboard_visible' => true, 'verified' => true,
+            ]);
+            $result = [
+                'base' => $run->base_sha, 'head' => $run->head_sha, 'stages' => ['ai' => 'completed', 'security' => 'skipped'],
+                'findings' => [], 'context' => ['changed' => count($files)], 'errors' => [], 'summary' => 'Checked the comparison.',
+            ];
+            foreach ($files as $file => $severity) {
+                $result['findings'][] = [
+                    'path' => $file, 'line' => 2, 'evidence' => 'return 0;', 'title' => 'Incorrect amount',
+                    'description' => 'Zero is returned instead of the computed amount.', 'severity' => $severity, 'source' => 'ai', 'rule' => 'ai-review',
+                ];
+            }
+            $result['findings'] = (new IssueTracker())->record($repo, $run, $result);
+            $run->update(['result' => $result]);
+
+            return $run;
+        };
+
+        $first = $record(['Checkout.php' => 'high', 'Ignored.php' => 'medium', 'Current.php' => 'medium', 'Totals.php' => 'high']);
+        $record(['Checkout.php' => 'low']);
+        $cli = $record(['Local.php' => 'critical'], ['verified' => false, 'trigger' => 'cli']);
+        $hidden = $record(['Private.php' => 'critical'], ['dashboard_visible' => false]);
+        $record(['OtherBase.php' => 'high'], ['base_sha' => str_repeat('c', 40)]);
+        $record(['OtherHead.php' => 'high'], ['head_sha' => str_repeat('d', 40)]);
+        $latest = $record(['Current.php' => 'medium', 'Receipt.php' => 'low', 'Totals.php' => 'low']);
+
+        $ignored = $first->result['findings'][1]['issue_id'];
+        $this->patchJson("$url/issues/$ignored", ['action' => 'accepted_risk', 'reason' => 'Intentional fixture exception'])->assertOk();
+        $route = "$url/runs/{$latest->id}/prior-findings";
+        $findings = collect($this->getJson($route)->assertOk()->assertJsonCount(2)->json())->keyBy('path');
+        $this->assertSame('high', $findings['Checkout.php']['severity']);
+        $this->assertSame('high', $findings['Totals.php']['severity']);
+        $this->assertSame($first->id, $findings['Checkout.php']['review_run_id']);
+        $this->getJson("$url/runs/{$cli->id}/prior-findings")->assertOk()->assertExactJson([]);
+        $this->getJson("$url/runs/{$hidden->id}/prior-findings")->assertNotFound();
+        $this->assertDatabaseCount('issue_observations', 12);
+
+        $this->postJson('/api/session/logout')->assertOk();
+        $this->register('other@example.test');
+        $this->getJson($route)->assertNotFound();
     }
 
     private function createRepository(): array

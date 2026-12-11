@@ -89,8 +89,8 @@ export function SelectField({ label, options, leading, className = 'field', ...p
     </Select>;
 }
 
-export function Collapsible({ title, children, className = 'sub-disclosure', triggerClassName, defaultExpanded }) {
-    return <Disclosure className={className} defaultExpanded={defaultExpanded}>
+export function Collapsible({ title, children, className = 'sub-disclosure', triggerClassName, defaultExpanded, onExpandedChange }) {
+    return <Disclosure className={className} defaultExpanded={defaultExpanded} onExpandedChange={onExpandedChange}>
         <Disclosure.Heading>
             <Disclosure.Trigger className={triggerClassName}>{title}<Disclosure.Indicator /></Disclosure.Trigger>
         </Disclosure.Heading>

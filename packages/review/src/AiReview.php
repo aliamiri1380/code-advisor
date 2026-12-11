@@ -80,7 +80,9 @@ final class AiReview
         $reported = false;
         $candidates = [];
         $evidence = [];
-        foreach (array_chunk(array_slice($batches, 0, self::MAX_DISCOVERY_REQUESTS), self::CONCURRENCY, true) as $wave) {
+        $plannedBatches = array_slice($batches, 0, self::MAX_DISCOVERY_REQUESTS);
+        $remainingBatches = count($plannedBatches);
+        foreach (array_chunk($plannedBatches, self::CONCURRENCY, true) as $wave) {
             // Leave time for evidence checking once there are candidates to verify.
             $discoveryDeadline = $this->deadline - ($candidates === [] ? 0 : 40_000_000_000);
             if ($this->stopped || $this->callsLeft(false) === 0 || hrtime(true) >= $discoveryDeadline) {
@@ -92,7 +94,8 @@ final class AiReview
                     $contexts[$id] = $context;
                 }
             }
-            [$read, $reviews] = $this->investigate($contexts, $discoveryDeadline, $lookup);
+            $remainingBatches -= count($wave);
+            [$read, $reviews] = $this->investigate($contexts, $discoveryDeadline, $lookup, $remainingBatches);
             $concludedBatches += count($reviews);
             if ($read === [] && $reviewedBatches === 0) {
                 break;
@@ -184,7 +187,9 @@ final class AiReview
 
         $confirmed = [];
         $checked = 0;
-        foreach (array_chunk(array_slice($plans, 0, self::MAX_VERIFICATION_REQUESTS), self::CONCURRENCY, true) as $wave) {
+        $plans = array_slice($plans, 0, self::MAX_VERIFICATION_REQUESTS);
+        $remainingPlans = count($plans);
+        foreach (array_chunk($plans, self::CONCURRENCY, true) as $wave) {
             if ($this->stopped || $this->callsLeft(true) === 0 || hrtime(true) >= $this->deadline) {
                 break;
             }
@@ -205,7 +210,8 @@ final class AiReview
                     $contexts[$key] = $context;
                 }
             }
-            [, $reviews, $gaps] = $this->investigate($contexts, $this->deadline, $lookup);
+            $remainingPlans -= count($wave);
+            [, $reviews, $gaps] = $this->investigate($contexts, $this->deadline, $lookup, $remainingPlans);
             foreach ($reviews as $key => $review) {
                 $context = $contexts[$key];
                 $matches = [];
@@ -224,15 +230,16 @@ final class AiReview
     }
 
     /** Count a diff as read once. Only a final answer can propose or confirm findings. */
-    private function investigate(array &$contexts, int $deadline, ContextLookup $lookup): array
+    private function investigate(array &$contexts, int $deadline, ContextLookup $lookup, int $reservedCalls): array
     {
         $next = $contexts;
         $read = $finished = $seen = $queued = $gaps = [];
         for ($round = 0; $next !== []; $round++) {
             $verify = reset($next)['review_pass'] === 'verify';
             $atFollowUpLimit = $round >= self::MAX_FOLLOWUPS_PER_PASS;
-            $limitReason = $atFollowUpLimit ? 'The batch follow-up limit was reached' : 'The pass request limit was reached';
-            $spare = max(0, $this->callsLeft($verify) - count($next));
+            $limitReason = $atFollowUpLimit ? 'The batch follow-up limit was reached' : 'The pass request budget ran out of room for another lookup';
+            // Give every scheduled batch an initial call before spending its slot on a lookup.
+            $spare = max(0, $this->callsLeft($verify) - count($next) - $reservedCalls);
             foreach ($next as $key => $context) {
                 if ($context['can_request_context']) {
                     $next[$key]['can_request_context'] = ! $atFollowUpLimit && $spare-- > 0;

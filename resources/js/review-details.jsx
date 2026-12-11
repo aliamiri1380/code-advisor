@@ -22,8 +22,24 @@ export function RunRows({ runs, runUrl }) {
     </li>)}</ul>;
 }
 
-export function RunResult({ run, issueUrl }) {
+function FindingList({ findings, issueUrl }) {
+    return <ul className="finding-list">{findings.map((finding, number) => <li key={`${finding.issue_id}/${finding.source}/${number}`}>
+        <div className="issue-topline"><Status value={finding.severity} />
+            <span className="subtle capitalize" title={finding.review_run_id ? `Run ${finding.review_run_id}` : undefined}>
+                {finding.review_run_id ? 'Earlier review' : label(finding.classification)} · {sourceLabel(finding.source)}</span></div>
+        {finding.issue_id ? <a href={issueUrl(finding.issue_id)}>{finding.title}</a> : <strong>{finding.title}</strong>}
+        <small><code>{finding.path}:{finding.line}</code></small>
+    </li>)}</ul>;
+}
+
+export function RunResult({ run, issueUrl, repositoryPath }) {
     const result = run.result;
+    const local = !run.verified && run.trigger === 'cli';
+    const snapshot = run.verified ? 'Verified Git snapshot' : pendingReview(run) ? 'Verification pending' : 'Unverified snapshot';
+    const aiStage = result?.stages?.ai ?? 'skipped';
+    const priorPath = repositoryPath && run.verified && aiStage !== 'skipped'
+        ? `${repositoryPath}/runs/${run.id}/prior-findings` : null;
+    const { data: earlier, error: earlierError, pending: earlierPending } = useResource(priorPath);
     // Earlier runs counted a request for more code as reading the diff, even without a final answer.
     const summary = result?.versions?.engine === '5' && result.context.context_pending > 0
         ? `AI read the full diff for ${result.context.changed_reviewed} of ${result.context.changed} changed files. Some requested context was unavailable.`
@@ -31,11 +47,12 @@ export function RunResult({ run, issueUrl }) {
     return <div className="result-body">
         <dl className="result-meta">
             <div><dt>Source</dt><dd className="run-trigger">{label(run.trigger)}</dd></div>
-            <div><dt>Snapshot</dt><dd>{run.verified ? 'Verified Git snapshot' : 'Unverified snapshot'}</dd></div>
+            <div><dt>Snapshot</dt><dd>{snapshot}</dd></div>
+            {result?.model && <div><dt>AI model</dt><dd>{result.model}</dd></div>}
             <div><dt>GitLab delivery</dt><dd>{label(run.gitlab_status) || '—'}</dd></div>
             <div><dt>CLI delivery</dt><dd>{run.cli_visible ? 'Enabled' : 'Off'}</dd></div>
         </dl>
-        {!run.verified && <Notice title="Local snapshot">This result was synced from a local clone and doesn’t verify a hosted fix or regression.</Notice>}
+        {local && <Notice title="Local snapshot">This result was synced from a local {run.snapshot === 'worktree' ? 'working tree' : 'commit'} and doesn’t verify a hosted fix or regression.</Notice>}
         {run.error && <Notice tone="danger">{run.error}</Notice>}
         {result ? <>
             <div className="result-stages">
@@ -45,17 +62,20 @@ export function RunResult({ run, issueUrl }) {
             </div>
             {summary && <p className="note-body">{summary}</p>}
             {Object.values(result.errors ?? {}).map((error, index) => <Notice key={index} tone="danger">{error}</Notice>)}
-            <div className="result-findings"><h3>Findings <small>{result.findings.length}</small></h3>
-                {result.findings.length === 0 ? <p className="subtle">No findings recorded for this run.</p> : <ul className="finding-list">
-                    {result.findings.map((finding, number) => <li key={`${finding.issue_id}/${finding.source}/${number}`}>
-                        <div className="issue-topline"><Status value={finding.severity} /><span className="subtle capitalize">{label(finding.classification)} · {sourceLabel(finding.source)}</span></div>
-                        {finding.issue_id ? <a href={issueUrl(finding.issue_id)}>{finding.title}</a> : <strong>{finding.title}</strong>}
-                        <small><code>{finding.path}:{finding.line}</code></small>
-                    </li>)}
-                </ul>}
+            <div className="result-findings"><h3>Findings in this run <small>{result.findings.length}</small></h3>
+                {result.findings.length ? <FindingList findings={result.findings} issueUrl={issueUrl} /> : <p className="subtle">No findings recorded for this run.</p>}
             </div>
+            {earlierPending && <Loading>Checking earlier reviews of these commits…</Loading>}
+            {earlierError && <p role="status" className="subtle">Couldn’t load findings from earlier reviews.</p>}
+            {earlier?.length > 0 && <div className="result-findings"><h3>Earlier confirmed findings <small>{earlier.length}</small></h3>
+                <p className="subtle">Open AI findings on the same base and head that this run didn’t report or rated lower.</p>
+                <FindingList findings={earlier} issueUrl={issueUrl} />
+            </div>}
             <Collapsible title="Review coverage and context">
                 <div className="form-stack">
+                    <p>Base <code>{run.base_sha}</code> · Head <code>{run.head_sha}</code></p>
+                    {result.versions?.engine && <p>Review engine <code>{result.versions.engine}</code>
+                        {result.versions.policy && <> · Policy revision <code>{result.versions.policy}</code></>}</p>}
                     {result.context.changed_reviewed !== undefined ? <>
                         <p>Full diff read for <strong>{result.context.changed_reviewed} of {result.context.changed}</strong> changed files · {result.context.reviewed_batches} of {result.context.change_batches} diff batches read{result.context.truncated > 0 && ` · ${result.context.truncated} files partly read`}</p>
                         {result.context.concluded_batches !== undefined && <p>{result.context.concluded_batches} of {result.context.change_batches} batches returned a final review · {result.context.verification_requests} verification calls</p>}
@@ -72,6 +92,14 @@ export function RunResult({ run, issueUrl }) {
             </Collapsible>
         </> : !run.error && <Loading>Waiting for the review worker…</Loading>}
     </div>;
+}
+
+function RunDisclosure({ run, path, issueUrl }) {
+    const [expanded, setExpanded] = useState(pendingReview(run));
+    return <Collapsible className="run-disclosure" triggerClassName="directory-row" defaultExpanded={pendingReview(run)}
+        onExpandedChange={setExpanded} title={<RunHeading run={run} />}>
+        <RunResult run={run} issueUrl={issueUrl} repositoryPath={expanded ? path : undefined} />
+    </Collapsible>;
 }
 
 export function MergeRequestList({ path, requestUrl, dashboardUrl }) {
@@ -185,10 +213,8 @@ export function MergeRequest({ path, iid, canReview, issueUrl }) {
         {error && <Notice tone="danger">{error}</Notice>}
         <Metrics values={data.metrics} />
         <Panel title="MR review history" description="Expand a run to see its coverage and findings.">
-            {data.runs.length ? <div className="run-disclosures">{data.runs.map((run) => <Collapsible key={run.id} className="run-disclosure" triggerClassName="directory-row"
-                defaultExpanded={pendingReview(run)} title={<RunHeading run={run} />}>
-                <RunResult run={run} issueUrl={issueUrl} />
-            </Collapsible>)}</div> : <EmptyState icon={ScanLine} title="No dashboard reviews yet">Run a review in GitLab to see its results here when dashboard delivery is enabled.</EmptyState>}
+            {data.runs.length ? <div className="run-disclosures">{data.runs.map((run) => <RunDisclosure key={run.id} run={run} path={path} issueUrl={issueUrl} />)}</div> :
+                <EmptyState icon={ScanLine} title="No dashboard reviews yet">Run a review in GitLab to see its results here when dashboard delivery is enabled.</EmptyState>}
         </Panel>
         <Panel title="GitLab discussions" description="Read human discussion history, follow linked issues, and record decisions.">
             {data.notes.length ? <div className="discussion-list">{data.notes.map((note) => <article key={note.id}>

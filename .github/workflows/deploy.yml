@@ -23,4 +23,4 @@ jobs:
             git remote set-url origin "https://github.com/${{ github.repository }}.git" 2>/dev/null || git remote add origin "https://github.com/${{ github.repository }}.git"
             git pull --ff-only origin main
             cd /home
-            docker compose restart code-advisor
+            docker compose restart codeadvisor-app codeadvisor-worker codeadvisor-scheduler

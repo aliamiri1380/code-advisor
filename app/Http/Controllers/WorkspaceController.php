@@ -3,8 +3,8 @@
 namespace App\Http\Controllers;
 
 use App\GitLab\GitLabMirror;
-use App\Models\Issue;
 use App\Models\GitLabNote;
+use App\Models\Issue;
 use App\Models\Organization;
 use App\Models\Repository;
 use App\Models\Team;
@@ -123,6 +123,48 @@ final class WorkspaceController
             'runs' => $runs,
             'issues' => $issues,
         ]);
+    }
+
+    public function priorFindings(Request $request, int $organization, int $repository, string $run): JsonResponse
+    {
+        $scope = Access::repository($request->user(), $organization, $repository);
+        $current = $scope->runs()->where('dashboard_visible', true)->findOrFail($run);
+        if (! $current->verified || ($current->result['stages']['ai'] ?? 'skipped') === 'skipped') {
+            return response()->json([]);
+        }
+
+        $earlier = $scope->runs()->where('dashboard_visible', true)->where('verified', true)
+            ->where('base_sha', $current->base_sha)->where('head_sha', $current->head_sha)->where('id', '<', $current->id)
+            ->select(['id', 'result'])->latest('id')->cursor();
+
+        $severity = ['critical' => 0, 'high' => 1, 'medium' => 2, 'low' => 3];
+        $ranks = $findings = [];
+        foreach ($current->result['findings'] ?? [] as $finding) {
+            if ($finding['source'] === 'ai' && isset($finding['issue_id'])) {
+                $ranks[$finding['issue_id']] = $severity[$finding['severity']];
+            }
+        }
+        // A run keeps each verified finding even when AI and security share an issue observation.
+        foreach ($earlier as $prior) {
+            foreach ($prior->result['findings'] ?? [] as $finding) {
+                if ($finding['source'] !== 'ai' || ! isset($finding['issue_id'])) {
+                    continue;
+                }
+                $issue = $finding['issue_id'];
+                $rank = $severity[$finding['severity']];
+                if ($rank < ($ranks[$issue] ?? PHP_INT_MAX)) {
+                    $ranks[$issue] = $rank;
+                    $findings[$issue] = $finding + ['review_run_id' => $prior->id];
+                }
+            }
+        }
+
+        $active = $scope->issues()->whereKey(array_keys($findings))
+            ->whereIn('dashboard_status', ['open', 'under_investigation', 'reintroduced'])->pluck('id')->flip()->all();
+        $findings = array_intersect_key($findings, $active);
+        uasort($findings, fn (array $left, array $right): int => $severity[$left['severity']] <=> $severity[$right['severity']]);
+
+        return response()->json(array_values($findings));
     }
 
     public function startRun(Request $request, int $organization, int $repository): JsonResponse
