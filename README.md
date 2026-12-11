@@ -6,7 +6,7 @@ CodeAdvisor reviews GitLab merge requests, server-side branches and commits, and
 
 ### Docker Compose
 
-Copy `.env.example` to `.env` if you don’t already have one. Set `DB_PASSWORD` to a strong password and keep your existing `APP_KEY`. For a fresh install, use `openssl rand -base64 32` and put its output after `APP_KEY=base64:` in `.env`.
+Copy `.env.example` to `.env` if you don’t already have one. Set `POSTGRES_PASSWORD` to a strong password and keep your existing `APP_KEY`. For a fresh install, use `openssl rand -base64 32` and put its output after `APP_KEY=base64:` in `.env`.
 
 ```sh
 docker compose up -d --build
@@ -33,7 +33,7 @@ php artisan serve
 
 In a second terminal, run `php artisan queue:work --timeout=120`. For GitLab discussion synchronization and publication recovery, also run `php artisan schedule:work` locally or configure `php artisan schedule:run` every minute on the host. Open [localhost:8000](http://localhost:8000).
 
-Use PostgreSQL for the hosted workspace and its Laravel database queue. Create the database and set `DB_CONNECTION=pgsql`, `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, and `DB_PASSWORD` before migration. The local web setup above uses SQLite by default; standalone CLI history also uses SQLite.
+Use PostgreSQL for the hosted workspace and its Laravel database queue. Create the database and set `DB_CONNECTION=pgsql`, `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER`, and `POSTGRES_PASSWORD` before migration. The local web setup above uses SQLite by default; standalone CLI history also uses SQLite.
 
 ### Configure AI and scanner stages
 
