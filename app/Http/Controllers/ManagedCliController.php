@@ -172,11 +172,17 @@ final class ManagedCliController
             'result.stages.ai' => 'required|in:completed,partial,skipped,unavailable,failed',
             'result.stages.security' => 'required|in:completed,partial,skipped,unavailable,failed',
             'result.summary' => 'nullable|string|max:1800', 'result.model' => 'nullable|string|max:150',
-            'result.context' => 'required|array:files,changed,references,omitted,indexed,index_omitted,cache_hits,input_bytes,budget,tokens_upper_bound,retrieval_ms,history_count,scanners,changed_sent,truncated,changed_reviewed,change_batches,reviewed_batches,concluded_batches,ai_requests,verification_requests,verification_pending,context_followups,context_pending',
+            'result.context' => 'required|array:files,changed,references,omitted,indexed,index_omitted,cache_hits,input_bytes,budget,tokens_upper_bound,retrieval_ms,history_count,scanners,scanner_status,changed_sent,truncated,changed_reviewed,change_batches,reviewed_batches,concluded_batches,ai_requests,verification_requests,verification_pending,context_followups,context_pending',
             'result.context.files' => 'required|integer|min:0', 'result.context.changed' => 'required|integer|min:0',
             'result.context.omitted' => 'required|integer|min:0', 'result.context.references' => 'present|array|list|max:100',
             'result.context.references.*' => 'required|string|max:500',
             'result.context.scanners' => 'sometimes|array|list|max:10', 'result.context.scanners.*' => 'string|max:50',
+            'result.context.scanner_status' => 'sometimes|array|max:10',
+            'result.context.scanner_status.*' => 'array:status,findings,scanned,error',
+            'result.context.scanner_status.*.status' => 'required|in:completed,partial,unavailable,failed,timed_out,skipped',
+            'result.context.scanner_status.*.findings' => 'sometimes|integer|min:0',
+            'result.context.scanner_status.*.scanned' => 'sometimes|integer|min:0',
+            'result.context.scanner_status.*.error' => 'sometimes|nullable|string|max:300',
             ...array_fill_keys(array_map(fn ($key) => 'result.context.'.$key, [
                 'indexed', 'index_omitted', 'cache_hits', 'input_bytes', 'budget', 'tokens_upper_bound', 'retrieval_ms', 'history_count', 'changed_sent', 'truncated',
                 'changed_reviewed', 'change_batches', 'reviewed_batches', 'concluded_batches', 'ai_requests', 'verification_requests', 'verification_pending', 'context_followups', 'context_pending',
@@ -215,6 +221,10 @@ final class ManagedCliController
         }
         if (isset($result['context']['scanners'])) {
             $result['context']['scanners'] = array_map(fn ($name) => ReviewText::clean($name, 50), $result['context']['scanners']);
+        }
+        foreach ($result['context']['scanner_status'] ?? [] as $name => $status) {
+            $result['context']['scanner_status'][$name]['error'] = isset($status['error'])
+                ? ReviewText::clean($status['error'], 300) : null;
         }
         foreach ($result['findings'] as &$finding) {
             foreach (['rule' => 100, 'title' => 160, 'description' => 1400, 'evidence' => 200] as $field => $limit) {

@@ -141,7 +141,7 @@ export function PolicyForm({ path, scope, settings = {}, policy, profiles = {}, 
                         return <div className={`setting ${key === 'review_rules' ? 'wide-setting' : ''}`} key={key}>
                             {key === 'review_rules' ? <label className="field"><span>{label}</span><TextArea name={key} rows={3} maxLength={2000} defaultValue={fieldValue} disabled={!canEdit} /></label>
                                 : strings.includes(key) ? <TextInput label={label} name={key} type={key === 'frequency_minutes' ? 'number' : 'text'} min={0} max={1440}
-                                    placeholder={key === 'scanners' ? 'credentials, transport' : undefined} defaultValue={fieldValue} disabled={!canEdit} />
+                                    placeholder={key === 'scanners' ? 'credentials, transport, gitleaks, semgrep, osv, trivy, checkov' : undefined} defaultValue={fieldValue} disabled={!canEdit} />
                                     : <SelectField label={label} name={key} defaultValue={String(value ?? 'inherit')} isDisabled={!canEdit}
                                         options={[
                                             ['inherit', 'Inherit'],

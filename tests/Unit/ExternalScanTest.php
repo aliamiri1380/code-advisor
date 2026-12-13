@@ -1,0 +1,206 @@
+<?php
+
+namespace Tests\Unit;
+
+use CodeAdvisor\Review\ExternalScan;
+use CodeAdvisor\Review\GitRepository;
+use CodeAdvisor\Review\ReviewEngine;
+use PHPUnit\Framework\TestCase;
+use Tests\Support\GitFixture;
+
+final class ExternalScanTest extends TestCase
+{
+    private string $repository;
+
+    private array $scripts = [];
+
+    private array $repositories = [];
+
+    protected function setUp(): void
+    {
+        $this->repository = GitFixture::create();
+    }
+
+    protected function tearDown(): void
+    {
+        foreach ($this->scripts as $script) {
+            @unlink($script);
+        }
+        foreach (['CODEADVISOR_GITLEAKS_BIN', 'CODEADVISOR_SEMGREP_BIN', 'CODEADVISOR_OSV_BIN'] as $variable) {
+            putenv($variable);
+        }
+        foreach ($this->repositories as $repository) {
+            GitFixture::remove($repository);
+        }
+        GitFixture::remove($this->repository);
+    }
+
+    public function test_gitleaks_report_is_normalized_and_limited_to_added_lines(): void
+    {
+        $script = $this->script('gitleaks', <<<'PHP'
+<?php
+$report = null;
+foreach ($argv as $index => $argument) {
+    if ($argument === '--report-path') {
+        $report = $argv[$index + 1] ?? null;
+    }
+}
+file_put_contents($report, json_encode([
+    ['File' => 'example.env', 'StartLine' => 1, 'RuleID' => 'gitlab-token', 'Secret' => 'glpat-fixture123456789ABCDE'],
+    ['File' => 'Checkout.php', 'StartLine' => 999, 'RuleID' => 'outside-diff', 'Secret' => 'not-added'],
+    ['File' => '../outside.env', 'StartLine' => 1, 'RuleID' => 'outside-tree', 'Secret' => 'not-in-tree'],
+], JSON_THROW_ON_ERROR));
+PHP);
+        putenv('CODEADVISOR_GITLEAKS_BIN='.$script);
+        $git = new GitRepository($this->repository);
+        $base = $git->commit('main');
+        $head = $git->commit('HEAD');
+
+        $result = (new ExternalScan())->run($git, $base, $head, $git->changedPaths($base, $head), ['gitleaks'],
+            hrtime(true) + 30_000_000_000, $git->inventory($head)['files']);
+
+        self::assertSame('completed', $result['status']['gitleaks']['status']);
+        self::assertCount(1, $result['findings']);
+        self::assertSame('example.env', $result['findings'][0]['path']);
+        self::assertSame(1, $result['findings'][0]['line']);
+        self::assertSame('gitleaks:gitlab-token', $result['findings'][0]['rule']);
+        self::assertSame('high', $result['findings'][0]['severity']);
+        self::assertStringContainsString('[redacted credential]', $result['findings'][0]['evidence']);
+    }
+
+    public function test_semgrep_report_maps_severity_and_paths(): void
+    {
+        $script = $this->script('semgrep', <<<'PHP'
+<?php
+echo json_encode(['results' => [[
+    'check_id' => 'php.hardcoded-secret', 'path' => 'example.env', 'start' => ['line' => 1],
+    'extra' => ['message' => 'Move this value to a secret store.', 'severity' => 'ERROR', 'lines' => 'GITLAB_TOKEN=...'],
+]]], JSON_THROW_ON_ERROR);
+PHP);
+        putenv('CODEADVISOR_SEMGREP_BIN='.$script);
+        $git = new GitRepository($this->repository);
+        $base = $git->commit('main');
+        $head = $git->commit('HEAD');
+
+        $result = (new ExternalScan())->run($git, $base, $head, $git->changedPaths($base, $head), ['semgrep'],
+            hrtime(true) + 30_000_000_000, $git->inventory($head)['files']);
+
+        self::assertSame('completed', $result['status']['semgrep']['status']);
+        self::assertCount(1, $result['findings']);
+        self::assertSame('semgrep:php.hardcoded-secret', $result['findings'][0]['rule']);
+        self::assertSame('high', $result['findings'][0]['severity']);
+        self::assertSame('example.env', $result['findings'][0]['path']);
+    }
+
+    public function test_builtin_and_external_scanners_do_not_duplicate_a_credential(): void
+    {
+        $script = $this->script('gitleaks', <<<'PHP'
+<?php
+$report = null;
+foreach ($argv as $index => $argument) {
+    if ($argument === '--report-path') {
+        $report = $argv[$index + 1] ?? null;
+    }
+}
+file_put_contents($report, json_encode([
+    ['File' => 'example.env', 'StartLine' => 1, 'RuleID' => 'gitlab-token', 'Secret' => 'glpat-fixture123456789ABCDE'],
+], JSON_THROW_ON_ERROR));
+PHP);
+        putenv('CODEADVISOR_GITLEAKS_BIN='.$script);
+        $git = new GitRepository($this->repository);
+        $base = $git->commit('main');
+        $head = $git->commit('HEAD');
+
+        $result = (new ReviewEngine())->review($git, $base, $head, ai: false, security: true,
+            scanners: ['credentials', 'gitleaks']);
+
+        self::assertSame('completed', $result['stages']['security']);
+        self::assertSame(['credentials', 'gitleaks'], $result['context']['scanners']);
+        self::assertSame('completed', $result['context']['scanner_status']['gitleaks']['status']);
+        self::assertCount(1, $result['findings']);
+        self::assertSame('gitlab-token', $result['findings'][0]['rule']);
+    }
+
+    public function test_semgrep_uses_an_unchanged_repository_config(): void
+    {
+        $repository = $this->repositoryWithCommittedConfig();
+        $script = $this->script('semgrep-config', <<<'PHP'
+<?php
+$config = null;
+foreach ($argv as $index => $argument) {
+    if ($argument === '--config') {
+        $config = $argv[$index + 1] ?? null;
+    }
+}
+$usable = is_string($config) && is_file($config) && str_ends_with($config, '.semgrep.yml')
+    && str_contains((string) file_get_contents($config), 'local-rule');
+echo json_encode(['results' => $usable ? [[
+    'check_id' => 'local-rule', 'path' => 'Checkout.php', 'start' => ['line' => 2],
+    'extra' => ['message' => 'Local policy matched.', 'severity' => 'WARNING', 'lines' => 'return 0;'],
+]] : [], 'errors' => $usable ? [] : [['message' => 'repository config was not mounted']]], JSON_THROW_ON_ERROR);
+PHP);
+        putenv('CODEADVISOR_SEMGREP_BIN='.$script);
+        $git = new GitRepository($repository);
+        $base = $git->commit('main');
+        $head = $git->commit('HEAD');
+
+        $result = (new ExternalScan())->run($git, $base, $head, $git->changedPaths($base, $head), ['semgrep'],
+            hrtime(true) + 30_000_000_000, $git->inventory($head)['files']);
+
+        self::assertSame('completed', $result['status']['semgrep']['status']);
+        self::assertSame('semgrep:local-rule', $result['findings'][0]['rule']);
+    }
+
+    public function test_distinct_file_level_findings_are_not_deduplicated(): void
+    {
+        $script = $this->script('osv', <<<'PHP'
+<?php
+echo json_encode(['results' => [['source' => ['path' => 'example.env'], 'packages' => [[
+    'package' => ['name' => 'left-pad', 'version' => '1.0.0', 'ecosystem' => 'npm'],
+    'vulnerabilities' => [
+        ['id' => 'GHSA-one', 'summary' => 'First advisory', 'database_specific' => ['severity' => 'HIGH']],
+        ['id' => 'GHSA-two', 'summary' => 'Second advisory', 'database_specific' => ['severity' => 'LOW']],
+    ],
+]]]]], JSON_THROW_ON_ERROR);
+PHP);
+        putenv('CODEADVISOR_OSV_BIN='.$script);
+        $git = new GitRepository($this->repository);
+        $base = $git->commit('main');
+        $head = $git->commit('HEAD');
+
+        $result = (new ExternalScan())->run($git, $base, $head, $git->changedPaths($base, $head), ['osv'],
+            hrtime(true) + 30_000_000_000, $git->inventory($head)['files']);
+
+        self::assertSame('completed', $result['status']['osv']['status']);
+        self::assertCount(2, $result['findings']);
+        self::assertSame(['osv:GHSA-one', 'osv:GHSA-two'], array_column($result['findings'], 'rule'));
+    }
+
+    private function repositoryWithCommittedConfig(): string
+    {
+        $repository = sys_get_temp_dir().'/codeadvisor-config-'.bin2hex(random_bytes(6));
+        mkdir($repository, 0700);
+        GitFixture::git($repository, 'init', '-q', '-b', 'main');
+        file_put_contents($repository.'/.semgrep.yml', "rules:\n  - id: local-rule\n");
+        file_put_contents($repository.'/Checkout.php', "<?php\nreturn 20;\n");
+        GitFixture::git($repository, 'add', '.');
+        GitFixture::git($repository, 'commit', '-qm', 'Base');
+        GitFixture::git($repository, 'checkout', '-qb', 'change');
+        file_put_contents($repository.'/Checkout.php', "<?php\nreturn 0;\n");
+        GitFixture::git($repository, 'add', '.');
+        GitFixture::git($repository, 'commit', '-qm', 'Change');
+        $this->repositories[] = $repository;
+
+        return $repository;
+    }
+
+    private function script(string $name, string $body): string
+    {
+        $path = sys_get_temp_dir().'/codeadvisor-'.str_replace('.', '-', uniqid($name, true)).'.php';
+        file_put_contents($path, "#!/usr/bin/env php\n".$body."\n");
+        chmod($path, 0700);
+        $this->scripts[] = $path;
+
+        return $path;
+    }
+}

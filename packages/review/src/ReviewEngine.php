@@ -7,7 +7,7 @@ use RuntimeException;
 
 final class ReviewEngine
 {
-    public const VERSION = '11';
+    public const VERSION = '12';
 
     public const PROMPT_OVERHEAD = 600;
 

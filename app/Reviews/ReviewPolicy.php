@@ -34,6 +34,8 @@ final class ReviewPolicy
         'gitlab_summary' => true,
     ];
 
+    public const SCANNERS = ['credentials', 'transport', 'gitleaks', 'semgrep', 'osv', 'trivy', 'checkov'];
+
     public static function effective(Repository $repository): array
     {
         return self::forScopes($repository->organization, $repository->team, $repository);
@@ -88,7 +90,7 @@ final class ReviewPolicy
         $rules['ai_profile'][] = 'regex:/\A[a-zA-Z0-9_.-]{1,50}\z/';
         $rules['allowed_profiles'][] = 'max:20';
         $rules['allowed_profiles.*'] = ['required', 'regex:/\A[a-zA-Z0-9_.-]{1,50}\z/'];
-        $rules['scanners.*'] = ['required', Rule::in(['credentials', 'transport'])];
+        $rules['scanners.*'] = ['required', Rule::in(self::SCANNERS)];
         $rules['locked_fields'] = ['sometimes', 'nullable', 'array', 'max:'.count(self::DEFAULTS)];
         $rules['locked_fields.*'] = [Rule::in(array_keys(self::DEFAULTS))];
         $changes = Validator::make($input, $rules)->validate();

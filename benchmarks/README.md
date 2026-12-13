@@ -2,7 +2,7 @@
 
 ## Current engine status
 
-The published scores below are for **CodeAdvisor engine v3, index v3, and Qwen2.5-Coder 3B**. [Engine v9](../packages/review/src/ReviewEngine.php) has no adjudicated accuracy score yet.
+The published scores below are for **CodeAdvisor engine v3, index v3, and Qwen2.5-Coder 3B**. [Engine v12](../packages/review/src/ReviewEngine.php) adds second-hop caller retrieval and optional Gitleaks, Semgrep, OSV, Trivy, and Checkov integration, but has no adjudicated accuracy score yet.
 
 With a scripted reviewer, v9 covered all diff batches on all four development changes at both Standard and Deep. Documenso #1141 went from **24/41 files** at Standard and **36/41** at Deep on v8 to **41/41** at both depths. Standard finished all 34 batches across four slices; Deep finished all 18 across two. The scripted reviewer returned a final answer for each batch without asking for more context or proposing findings. This measures diff coverage only.
 

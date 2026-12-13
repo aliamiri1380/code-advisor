@@ -30,6 +30,8 @@ final class ManagedCliTest extends TestCase
         $payload = ['client_run_id' => 'f7c73e3d-a154-40da-a60f-08f806c62cea', 'snapshot' => 'commit', 'result' => [
             'base' => str_repeat('a', 40), 'head' => str_repeat('b', 40), 'stages' => ['ai' => 'partial', 'security' => 'completed'],
             'summary' => 'Local review', 'context' => ['files' => 1, 'changed' => 1, 'references' => [], 'omitted' => 0,
+                'scanners' => ['credentials', 'gitleaks'],
+                'scanner_status' => ['gitleaks' => ['status' => 'completed', 'findings' => 1, 'scanned' => 1, 'error' => null]],
                 'changed_sent' => 1, 'changed_reviewed' => 1, 'change_batches' => 2, 'reviewed_batches' => 2, 'concluded_batches' => 1,
                 'ai_requests' => 3, 'verification_requests' => 0, 'verification_pending' => 0, 'context_followups' => 1,
                 'context_pending' => 2], 'errors' => ['ai' => $contextError],
@@ -43,7 +45,8 @@ final class ManagedCliTest extends TestCase
         $this->assertDatabaseCount('review_runs', 1);
         $this->getJson("$api/results/$id", $headers)->assertOk()->assertJsonPath('trigger', 'cli')->assertJsonPath('verified', false)
             ->assertJsonPath('result.context.reviewed_batches', 2)->assertJsonPath('result.context.context_pending', 2)
-            ->assertJsonPath('result.context.concluded_batches', 1)->assertJsonPath('result.errors.ai', $contextError);
+            ->assertJsonPath('result.context.concluded_batches', 1)->assertJsonPath('result.errors.ai', $contextError)
+            ->assertJsonPath('result.context.scanner_status.gitleaks.status', 'completed');
         $this->getJson($url)->assertJsonCount(1, 'runs')->assertJsonPath('metrics.total', 1);
         $this->getJson("$api/history", $headers)->assertOk()->assertJsonPath('0.title', 'Credential');
         $this->patchJson("$url/settings", ['cli_allowed' => false])->assertOk();

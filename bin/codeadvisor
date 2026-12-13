@@ -2,6 +2,7 @@
 <?php
 
 use CodeAdvisor\Review\GitRepository;
+use CodeAdvisor\Review\ExternalScan;
 use CodeAdvisor\Review\LocalCredentials;
 use CodeAdvisor\Review\LocalReviewStore;
 use CodeAdvisor\Review\ManagedClient;
@@ -81,6 +82,7 @@ $review = (new Command('review'))
     ->addOption('quick', null, InputOption::VALUE_NONE, 'Run a shorter AI review with one time and request budget')
     ->addOption('security', null, InputOption::VALUE_NONE, 'Also run the security scanners')
     ->addOption('security-only', null, InputOption::VALUE_NONE, 'Run only the security scanners')
+    ->addOption('scanner', null, InputOption::VALUE_REQUIRED | InputOption::VALUE_IS_ARRAY, 'Add a security scanner (credentials, transport, gitleaks, semgrep, osv, trivy, checkov)')
     ->addOption('sync', null, InputOption::VALUE_NONE, 'Upload this result to the bound repository dashboard')
     ->addOption('json', null, InputOption::VALUE_NONE, 'Print a machine-readable review result')
     ->setCode(function (InputInterface $input, OutputInterface $output): int {
@@ -107,13 +109,19 @@ $review = (new Command('review'))
         $quick = $input->getOption('quick') || ($policy['review_depth'] ?? null) === 'compact';
         $progress = $quick ? null : [];
         $history = ($policy['include_history'] ?? true) ? $state->history($binding) : [];
+        $customScanners = $input->getOption('scanner') ?? [];
+        $scanners = array_values(array_unique([...($policy['scanners'] ?? ['credentials', 'transport']), ...$customScanners]));
+        if ($unknown = array_diff($scanners, ['credentials', 'transport', ...ExternalScan::TOOLS])) {
+            throw new RuntimeException('Unknown security scanner: '.implode(', ', $unknown).'.');
+        }
         $engine = new ReviewEngine($provider, $state->index);
         do {
             $result = $engine->review(
                 $source, $base, $head, pinnedBase: true,
-                ai: $useAi, security: $input->getOption('security') || $input->getOption('security-only'),
+                ai: $useAi,
+                security: $input->getOption('security') || $input->getOption('security-only') || $customScanners !== [],
                 contextBudget: $remote['context_budget'] ?? ($quick ? 6000 : 12000), history: $history,
-                rules: $policy['review_rules'] ?? '', scanners: $policy['scanners'] ?? ['credentials', 'transport'],
+                rules: $policy['review_rules'] ?? '', scanners: $scanners,
                 progress: $progress,
             );
         } while ($progress['pending'] ?? false);

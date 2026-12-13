@@ -87,6 +87,8 @@ export function RunResult({ run, issueUrl, repositoryPath }) {
                     </>}
                     {result.context.references?.length > 0 && <p>Repository references: <code>{result.context.references.join(', ')}</code></p>}
                     {result.stages.security !== 'skipped' && result.context.omitted > 0 && <p>{result.context.omitted} changed file(s) outside the security scan scope.</p>}
+                    {result.context.scanner_status && Object.keys(result.context.scanner_status).length > 0 && <p>Security tools: {Object.entries(result.context.scanner_status).map(([name, status], index) =>
+                        <span key={name}>{index > 0 && ' · '}{name} {status.status}{status.findings > 0 ? ` (${status.findings})` : ''}{status.error ? ` — ${status.error}` : ''}</span>)}</p>}
                     <p className="subtle">Run ID <code>{run.id}</code></p>
                 </div>
             </Collapsible>

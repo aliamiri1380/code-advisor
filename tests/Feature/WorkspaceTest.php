@@ -46,6 +46,17 @@ final class WorkspaceTest extends TestCase
         $this->getJson($url)->assertJsonPath('repository.team_id', null)->assertJsonPath('repository.target', 'master');
     }
 
+    public function test_security_scanner_selection_accepts_installed_tool_names_and_rejects_unknown_ones(): void
+    {
+        [$organization, $repository] = $this->createRepository();
+        $url = "/api/organizations/$organization/repositories/$repository/settings";
+
+        $this->patchJson($url, ['scanners' => ['credentials', 'gitleaks', 'semgrep']])->assertOk()
+            ->assertJsonPath('values.scanners', ['credentials', 'gitleaks', 'semgrep']);
+        $this->patchJson($url, ['scanners' => ['credentials', 'mystery']])->assertUnprocessable()
+            ->assertInvalid('scanners.1');
+    }
+
     public function test_review_results_and_issue_lifecycle_are_persistent(): void
     {
         [$organization, $repository, $team] = $this->createRepository();

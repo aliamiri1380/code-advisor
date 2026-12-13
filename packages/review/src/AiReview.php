@@ -158,6 +158,7 @@ final class AiReview
         $published = $findings;
         $confirmedCount = count($findings);
         $combined = [...array_values($published), ...$result['findings']];
+        usort($combined, fn ($a, $b) => self::SEVERITY_ORDER[$a['severity']] <=> self::SEVERITY_ORDER[$b['severity']]);
         $limited = count($combined) > self::MAX_RESULT_FINDINGS;
         $partial = $limited || $fullyReviewed < $total || $concludedBatches < count($batches) || $pending > 0 || $this->contextPending > 0;
         $result['stages']['ai'] = $reviewedBatches === 0 ? 'failed' : ($partial ? 'partial' : 'completed');
@@ -165,8 +166,7 @@ final class AiReview
         $details = $error;
         if ($limited) {
             $confirmedTotal = count($combined);
-            uasort($combined, fn ($a, $b) => self::SEVERITY_ORDER[$a['severity']] <=> self::SEVERITY_ORDER[$b['severity']]);
-            $combined = array_slice($combined, 0, self::MAX_RESULT_FINDINGS, true);
+            $combined = array_slice($combined, 0, self::MAX_RESULT_FINDINGS);
             $details = trim(sprintf('The review confirmed %d findings and included the %d highest-severity findings in the result.',
                 $confirmedTotal, count($combined)).' '.$details);
         }
