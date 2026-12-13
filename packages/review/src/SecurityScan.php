@@ -8,7 +8,7 @@ final class SecurityScan
 {
     private const FILES_PER_SLICE = 100;
 
-    private const MAX_FINDINGS = 200;
+    private const MAX_FINDINGS = 250;
 
     public function run(GitRepository $git, ReviewIndex $index, array $paths, array $scanners, array $result, int $deadline, ?array &$progress): array
     {

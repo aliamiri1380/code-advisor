@@ -85,7 +85,11 @@ final class ContextLookup
                         continue;
                     }
                     $match ??= $offset + 1;
-                    if (preg_match('~\b(?:function|fn|def|class|trait|interface|enum|struct|type|const|var|let)\s+'.$token.'~', $line)) {
+                    // Keywords cover scripting languages; the second form covers Java, C#, Go, and
+                    // class methods where a return type or modifier precedes the declared name.
+                    if (preg_match('~\b(?:function|fn|fun|func|def|class|trait|interface|enum|struct|type|const|var|let|macro)\s+'.preg_quote($symbol, '~').'(?![\w$])~', $line)
+                        || preg_match('~^\s*(?:(?:public|private|protected|static|final|abstract|synchronized|native|override|async|export|default|internal|open|suspend)\s+)*(?:[\w$<>\[\],.?]+\s+)+'.preg_quote($symbol, '~').'\s*(?:[\(<]|$)~', $line)
+                        || preg_match('~^\s*'.preg_quote($symbol, '~').'\s*\(~', $line)) {
                         $match = $offset + 1;
                         $definition = true;
                         break;

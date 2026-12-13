@@ -7,7 +7,7 @@ use RuntimeException;
 
 final class ReviewEngine
 {
-    public const VERSION = '10';
+    public const VERSION = '11';
 
     public const PROMPT_OVERHEAD = 600;
 
@@ -18,6 +18,7 @@ final class ReviewEngine
     private const MAX_AI_FILES = 250;
     public const MAX_AI_FILE_BYTES = 2 * 1024 * 1024;
     private const MAX_DIFF_BYTES = 8 * 1024 * 1024;
+    private const MAX_FULL_DIFF_BYTES = 32 * 1024 * 1024;
 
     public function __construct(private readonly ?AiReviewer $reviewer = null, private readonly ?IndexStore $store = null) {}
 
@@ -105,7 +106,7 @@ final class ReviewEngine
     private function aiPatches(GitRepository $git, string $base, string $head, array $paths, ReviewIndex $index, bool $full): array
     {
         $patches = [];
-        $remaining = self::MAX_DIFF_BYTES;
+        $remaining = $full ? self::MAX_FULL_DIFF_BYTES : self::MAX_DIFF_BYTES;
         foreach ($full ? $paths : array_slice($paths, 0, self::MAX_AI_FILES) as $path) {
             if ($remaining === 0) {
                 break;

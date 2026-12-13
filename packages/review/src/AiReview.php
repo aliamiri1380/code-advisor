@@ -13,9 +13,10 @@ final class AiReview
     private const MAX_DISCOVERY_REQUESTS = 12;
     private const MAX_VERIFICATION_REQUESTS = 8;
     private const QUICK_FOLLOWUPS = 2;
-    private const MAX_FINDINGS = 40;
-    // Leave room for the security scanners within the shared managed sync result limit.
-    private const MAX_RESULT_FINDINGS = 50;
+    private const MAX_BATCH_FINDINGS = 200;
+    private const QUICK_VERIFICATIONS = 40;
+    // Shared managed sync transport limit across AI and security findings.
+    private const MAX_RESULT_FINDINGS = 250;
     private const MAX_BATCH_ATTEMPTS = 2;
     private const SEVERITY_ORDER = ['critical' => 0, 'high' => 1, 'medium' => 2, 'low' => 3];
 
@@ -156,16 +157,18 @@ final class AiReview
         $pending = count($candidates) - $checked;
         $published = $findings;
         $confirmedCount = count($findings);
-        $limited = $confirmedCount > self::MAX_RESULT_FINDINGS;
+        $combined = [...array_values($published), ...$result['findings']];
+        $limited = count($combined) > self::MAX_RESULT_FINDINGS;
         $partial = $limited || $fullyReviewed < $total || $concludedBatches < count($batches) || $pending > 0 || $this->contextPending > 0;
         $result['stages']['ai'] = $reviewedBatches === 0 ? 'failed' : ($partial ? 'partial' : 'completed');
         $error = $this->error ?? $previous['error'] ?? null;
         $details = $error;
         if ($limited) {
-            uasort($published, fn ($a, $b) => self::SEVERITY_ORDER[$a['severity']] <=> self::SEVERITY_ORDER[$b['severity']]);
-            $published = array_slice($published, 0, self::MAX_RESULT_FINDINGS);
-            $details = trim(sprintf('The AI review confirmed %d findings and included the %d highest-severity findings in the result.',
-                $confirmedCount, count($published)).' '.$details);
+            $confirmedTotal = count($combined);
+            uasort($combined, fn ($a, $b) => self::SEVERITY_ORDER[$a['severity']] <=> self::SEVERITY_ORDER[$b['severity']]);
+            $combined = array_slice($combined, 0, self::MAX_RESULT_FINDINGS, true);
+            $details = trim(sprintf('The review confirmed %d findings and included the %d highest-severity findings in the result.',
+                $confirmedTotal, count($combined)).' '.$details);
         }
         if ($this->contextPending > 0) {
             $result['errors']['ai'] = ReviewText::clean('Context incomplete: '.implode(' ', array_keys($this->contextGaps))
@@ -179,7 +182,7 @@ final class AiReview
                 : sprintf('AI read the full diff for %d of %d changed files. %d of %d batches returned a final review. Confirmed findings: %d.',
                     $fullyReviewed, $total, $concludedBatches, count($batches), $confirmedCount);
         }
-        $result['findings'] = [...array_values($published), ...$result['findings']];
+        $result['findings'] = array_values($combined);
         $model = $result['model'] = $this->model;
         $usage = $this->usage;
         $latency = ($previous['latency'] ?? 0) + max(0, self::elapsed($started) - $this->retrievalMs);
@@ -221,7 +224,7 @@ final class AiReview
         $full = $continuations !== null;
         uasort($candidates, fn ($a, $b) => self::SEVERITY_ORDER[$a[1]['severity']] <=> self::SEVERITY_ORDER[$b[1]['severity']]);
         $byBatch = [];
-        foreach ($full ? $candidates : array_slice($candidates, 0, self::MAX_FINDINGS) as [$id, $finding]) {
+        foreach ($full ? $candidates : array_slice($candidates, 0, self::QUICK_VERIFICATIONS) as [$id, $finding]) {
             $candidate = array_diff_key($finding, ['source' => true, 'rule' => true]);
             $byBatch[$id][] = $candidate;
         }
@@ -595,7 +598,7 @@ final class AiReview
         }
         $source = ContextBuilder::sourceLines($context);
         $findings = [];
-        foreach (array_slice($rows, 0, self::MAX_FINDINGS) as $row) {
+        foreach (array_slice($rows, 0, self::MAX_BATCH_FINDINGS) as $row) {
             if (! is_array($row) || ! is_string($path = $row['path'] ?? null) || ! is_int($line = $row['line'] ?? null)
                 || ! isset($source[$path][$line]) || ! in_array($severity = $row['severity'] ?? null, ['low', 'medium', 'high', 'critical'], true)) {
                 continue;

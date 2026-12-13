@@ -4,7 +4,7 @@ namespace CodeAdvisor\Review;
 
 final class ReviewIndex
 {
-    public const VERSION = '3';
+    public const VERSION = '5';
 
     private const MAX_INDEX_BYTES = 48 * 1024 * 1024;
 
@@ -141,7 +141,60 @@ final class ReviewIndex
         $diverse = array_filter([$best['pipeline'] ?? null, $ranked[0] ?? null, $best['schema'] ?? null, $best['source'] ?? null,
             $best['test'] ?? null, $best['contract'] ?? null], fn ($path) => $path !== null);
 
-        return array_map(strval(...), array_values(array_unique([...$diverse, ...$ranked])));
+        // Symbols cross files even when the callers use none of the changed file's vocabulary.
+        $excluded = array_fill_keys(array_keys($changedPaths), true);
+        $firstHop = $this->callers($git, $head, array_keys($changedPaths), $excluded, 5);
+        $excluded += $firstHop;
+        $secondHop = $firstHop === [] ? [] : $this->callers($git, $head, array_keys($firstHop), $excluded, 5);
+
+        return array_map(strval(...), array_values(array_unique([
+            ...$diverse, ...array_keys($firstHop), ...array_keys($secondHop), ...$ranked,
+        ])));
+    }
+
+    /** Find unchanged files that reference a symbol defined in a directly related file. */
+    public function callers(GitRepository $git, string $head, array $paths, array $exclude, int $limit = 12): array
+    {
+        $symbols = [];
+        foreach (array_slice($paths, 0, 8) as $path) {
+            $blob = $this->head['files'][$path]['blob'] ?? null;
+            foreach ($this->artifacts[$blob]['declarations'] ?? [] as $name) {
+                if (is_string($name) && strlen($name) >= 4 && ! in_array(strtolower($name), self::COMMON, true)) {
+                    $symbols[$name] = true;
+                }
+            }
+            if (count($symbols) >= 40) {
+                break;
+            }
+        }
+        if ($symbols === []) {
+            return [];
+        }
+        $callers = [];
+        foreach ($git->referencePaths($head, array_keys($symbols)) as $path) {
+            if (! isset($exclude[$path])) {
+                $callers[$path] = true;
+            }
+        }
+        uksort($callers, fn (string $left, string $right): int => [self::callerRank($left), substr_count($left, '/'), strlen($left), $left]
+            <=> [self::callerRank($right), substr_count($right, '/'), strlen($right), $right]);
+
+        return array_slice($callers, 0, $limit, true);
+    }
+
+    private static function callerRank(string $path): int
+    {
+        if (preg_match('~(?:^|/)(?:vendor|node_modules|dist|build|coverage|generated)/|\.min\.~i', $path)) {
+            return 9;
+        }
+
+        return match (self::contextRole($path)) {
+            'source' => 0,
+            'contract' => 1,
+            'schema' => 2,
+            'test' => 3,
+            default => 4,
+        };
     }
 
     public static function isPipeline(string $path): bool
@@ -282,14 +335,18 @@ final class ReviewIndex
             return [];
         }
         $text = SecretScanner::redact($source);
-        preg_match_all('/\b(?:class|interface|trait|enum|function|def|struct|fn|type|import|use)\s+([A-Za-z_][A-Za-z0-9_]{2,48})\b/', $text, $matches);
-        $symbols = self::words(implode(' ', $matches[1]));
+        preg_match_all('/\b(?:class|interface|trait|enum|function|def|struct|fn|type|fun|func)\s+([A-Za-z_][A-Za-z0-9_]{2,48})\b/', $text, $matches);
+        // Typed methods (Java, C#, Go, Kotlin) declare a name after a return type without a keyword.
+        preg_match_all('/^(?!(?:return|if|else|for|while|do|switch|case|catch|new|throw|echo|print|include|require|await|yield|match|assert)\b)[ \t]*(?:(?:public|private|protected|static|final|abstract|synchronized|native|override|async|export|default|internal|open|suspend)\s+)*(?:[A-Za-z_$][\w$<>\[\],.?]*[ \t]+)+([A-Za-z_][A-Za-z0-9_]{2,48})[ \t]*[\(<]/m', $text, $methods);
+        $declarations = array_values(array_unique([...$matches[1], ...$methods[1]]));
+        $symbols = self::words(implode(' ', $declarations));
         $words = self::words($text);
         preg_match_all('~\b(?:from\s+|import\s*(?:\(\s*)?|require\s*\(\s*)[\'\"](\.\.?/[A-Za-z0-9_.@/-]{1,240})[\'\"]~', $text, $modules);
         preg_match_all('~\b(?:require|include)(?:_once)?\s*\(?\s*__DIR__\s*\.\s*[\'\"](/[A-Za-z0-9_./-]{1,240})[\'\"]~', $text, $includes);
         $imports = [...$modules[1], ...array_map(fn ($include) => '.'.$include, $includes[1])];
 
         return ['symbols' => array_slice($symbols, 0, 90, true), 'words' => array_slice($symbols + $words, 0, $limit, true),
+            'declarations' => array_slice($declarations, 0, 90),
             'topics' => self::topics($text), 'imports' => array_slice(array_values(array_unique($imports)), 0, 48)];
     }
 

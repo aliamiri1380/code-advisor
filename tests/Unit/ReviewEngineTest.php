@@ -477,7 +477,7 @@ final class ReviewEngineTest extends TestCase
         self::assertSame($stage === 'completed' ? 0 : 2, $result['context']['verification_pending']);
     }
 
-    public function test_large_full_review_keeps_the_highest_severity_findings_when_results_reach_the_limit(): void
+    public function test_large_full_review_publishes_every_confirmed_finding(): void
     {
         $body = '';
         foreach (range(1, 27) as $number) {
@@ -517,11 +517,11 @@ final class ReviewEngineTest extends TestCase
             $result = $engine->review($git, 'HEAD^', contextBudget: 6000, progress: $progress);
         } while ($progress['pending']);
 
-        self::assertSame('partial', $result['stages']['ai']);
+        self::assertSame('completed', $result['stages']['ai']);
         self::assertSame(0, $result['context']['verification_pending']);
-        self::assertCount(50, $result['findings']);
+        self::assertCount(54, $result['findings']);
         self::assertContains('high', array_column($result['findings'], 'severity'));
-        self::assertStringContainsString('54', $result['errors']['ai']);
+        self::assertArrayNotHasKey('ai', $result['errors']);
     }
 
     public function test_discovery_sees_unchanged_callers_in_the_same_file_outside_the_diff(): void
@@ -1033,5 +1033,116 @@ final class ReviewEngineTest extends TestCase
         $result = (new ReviewEngine($reviewer))->review(new GitRepository($this->repository), 'HEAD^');
 
         self::assertContains('q.ts', $result['context']['references']);
+    }
+
+    public function test_second_hop_callers_of_a_changed_symbol_are_retrieved(): void
+    {
+        mkdir($this->repository.'/alpha');
+        mkdir($this->repository.'/beta');
+        mkdir($this->repository.'/gamma');
+        file_put_contents($this->repository.'/alpha/thing.ts', "export function buildWidget(): number {\n    return 20;\n}\n");
+        file_put_contents($this->repository.'/beta/relay.ts',
+            "import { buildWidget } from '../alpha/thing';\n\nexport function assemblePanel(): number {\n    return buildWidget();\n}\n");
+        file_put_contents($this->repository.'/gamma/view.ts',
+            "import { assemblePanel } from '../beta/relay';\n\nexport const renderedView = assemblePanel();\n");
+        GitFixture::git($this->repository, 'add', '.');
+        GitFixture::git($this->repository, 'commit', '-qm', 'Add the widget chain');
+        file_put_contents($this->repository.'/alpha/thing.ts', "export function buildWidget(): number {\n    return 0;\n}\n");
+        GitFixture::git($this->repository, 'commit', '-qam', 'Return zero from the widget');
+        $reviewer = new class implements AiReviewer
+        {
+            public array $references = [];
+
+            public function review(array $context): array
+            {
+                foreach ($context['references'] as $reference) {
+                    $this->references[$reference['path']] = true;
+                }
+
+                return ['summary' => 'Checked the widget chain.', 'findings' => []];
+            }
+        };
+
+        (new ReviewEngine($reviewer))->review(new GitRepository($this->repository), 'HEAD^', contextBudget: 12000);
+
+        self::assertArrayHasKey('beta/relay.ts', $reviewer->references);
+        self::assertArrayHasKey('gamma/view.ts', $reviewer->references);
+    }
+
+    public function test_second_hop_callers_of_a_typed_method_are_retrieved(): void
+    {
+        mkdir($this->repository.'/alpha');
+        mkdir($this->repository.'/beta');
+        mkdir($this->repository.'/gamma');
+        file_put_contents($this->repository.'/alpha/Totals.java',
+            "final class Totals {\n    public static int computeSubtotal(int quantity) {\n        return quantity * 20;\n    }\n}\n");
+        file_put_contents($this->repository.'/beta/AUse.java',
+            "final class AUse {\n    int total() { return Totals.computeSubtotal(2); }\n}\n");
+        file_put_contents($this->repository.'/gamma/BUse.java',
+            "final class BUse {\n    int receipt() { return new AUse().total(); }\n}\n");
+        GitFixture::git($this->repository, 'add', '.');
+        GitFixture::git($this->repository, 'commit', '-qm', 'Add order totals');
+        file_put_contents($this->repository.'/alpha/Totals.java',
+            "final class Totals {\n    public static int computeSubtotal(int quantity) {\n        return quantity * 0;\n    }\n}\n");
+        GitFixture::git($this->repository, 'commit', '-qam', 'Return zero from the subtotal');
+        $reviewer = new class implements AiReviewer
+        {
+            public array $references = [];
+
+            public function review(array $context): array
+            {
+                foreach ($context['references'] as $reference) {
+                    $this->references[$reference['path']] = true;
+                }
+
+                return ['summary' => 'Checked order totals.', 'findings' => []];
+            }
+        };
+
+        (new ReviewEngine($reviewer))->review(new GitRepository($this->repository), 'HEAD^', contextBudget: 12000);
+
+        self::assertArrayHasKey('beta/AUse.java', $reviewer->references);
+        self::assertArrayHasKey('gamma/BUse.java', $reviewer->references);
+    }
+
+    public function test_symbol_lookup_prefers_a_declaration_over_an_earlier_call_site(): void
+    {
+        mkdir($this->repository.'/src');
+        file_put_contents($this->repository.'/src/AUse.java',
+            "final class AUse {\n    int total() { return Totals.computeSubtotal(2); }\n}\n");
+        file_put_contents($this->repository.'/src/Totals.java',
+            "final class Totals {\n    public static int computeSubtotal(int quantity) {\n        return quantity * 20;\n    }\n}\n");
+        GitFixture::git($this->repository, 'add', '.');
+        GitFixture::git($this->repository, 'commit', '-qm', 'Add order totals');
+        file_put_contents($this->repository.'/src/AUse.java',
+            "final class AUse {\n    int total() { return Totals.computeSubtotal(3); }\n}\n");
+        GitFixture::git($this->repository, 'commit', '-qam', 'Charge for three items');
+        $reviewer = new class implements AiReviewer
+        {
+            public ?array $lookup = null;
+            public bool $asked = false;
+
+            public function review(array $context): array
+            {
+                if ($context['review_pass'] !== 'discover') {
+                    return ['summary' => 'Checked order totals.', 'findings' => []];
+                }
+                if ($this->asked) {
+                    $this->lookup = $context['references'][0] ?? null;
+                    $this->asked = false;
+
+                    return ['summary' => 'Checked order totals.', 'findings' => []];
+                }
+                $this->asked = true;
+
+                return ['summary' => 'Checking the subtotal rule.', 'findings' => [],
+                    'context_request' => ['symbol' => 'computeSubtotal']];
+            }
+        };
+
+        (new ReviewEngine($reviewer))->review(new GitRepository($this->repository), 'HEAD^', contextBudget: 12000);
+
+        self::assertSame('src/Totals.java', $reviewer->lookup['path'] ?? null);
+        self::assertStringContainsString('public static int computeSubtotal', $reviewer->lookup['text'] ?? '');
     }
 }
