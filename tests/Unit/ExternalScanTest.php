@@ -176,6 +176,27 @@ PHP);
         self::assertSame(['osv:GHSA-one', 'osv:GHSA-two'], array_column($result['findings'], 'rule'));
     }
 
+    public function test_oversized_tool_output_is_stopped_and_reported(): void
+    {
+        $script = $this->script('semgrep-large', <<<'PHP'
+<?php
+for ($index = 0; $index < 200; $index++) {
+    echo str_repeat('x', 65536);
+}
+PHP);
+        putenv('CODEADVISOR_SEMGREP_BIN='.$script);
+        $git = new GitRepository($this->repository);
+        $base = $git->commit('main');
+        $head = $git->commit('HEAD');
+
+        $result = (new ExternalScan())->run($git, $base, $head, $git->changedPaths($base, $head), ['semgrep'],
+            hrtime(true) + 30_000_000_000, $git->inventory($head)['files']);
+
+        self::assertSame('failed', $result['status']['semgrep']['status']);
+        self::assertStringContainsString('output limit', $result['status']['semgrep']['error']);
+        self::assertSame([], $result['findings']);
+    }
+
     private function repositoryWithCommittedConfig(): string
     {
         $repository = sys_get_temp_dir().'/codeadvisor-config-'.bin2hex(random_bytes(6));

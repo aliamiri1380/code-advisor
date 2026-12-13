@@ -270,20 +270,53 @@ final class ExternalScan
             $process = new Process($command, $directory, $this->environment(), null, $seconds);
             $process->setTimeout($seconds);
             $process->setIdleTimeout($seconds);
+            $stdout = '';
+            $stderr = '';
+            $exceeded = false;
             try {
-                $process->run();
+                $process->start(function (string $type, string $buffer) use (&$stdout, &$stderr, &$exceeded): void {
+                    if ($exceeded) {
+                        return;
+                    }
+                    if ($type === Process::ERR) {
+                        if (strlen($stderr) < 4096) {
+                            $stderr .= $buffer;
+                        }
+
+                        return;
+                    }
+                    if (strlen($stdout) + strlen($buffer) > self::MAX_REPORT_BYTES) {
+                        $stdout .= substr($buffer, 0, self::MAX_REPORT_BYTES - strlen($stdout));
+                        $exceeded = true;
+
+                        return;
+                    }
+                    $stdout .= $buffer;
+                });
+                while ($process->isRunning()) {
+                    $process->checkTimeout();
+                    if ($exceeded) {
+                        $process->stop(1);
+                        break;
+                    }
+                    usleep(20_000);
+                }
+                $process->wait();
             } catch (ProcessTimedOutException) {
                 return ['status' => 'timed_out', 'output' => '', 'error' => 'The tool exceeded its time limit.'];
             }
-            $output = $process->getOutput();
-            if ($report !== null && is_file($report)) {
-                $output = (string) file_get_contents($report);
-            }
-            if (strlen($output) > self::MAX_REPORT_BYTES) {
+            if ($exceeded) {
                 return ['status' => 'failed', 'output' => '', 'error' => 'The tool report exceeded the output limit.'];
             }
+            $output = $stdout;
+            if ($report !== null && is_file($report)) {
+                if (filesize($report) > self::MAX_REPORT_BYTES) {
+                    return ['status' => 'failed', 'output' => '', 'error' => 'The tool report exceeded the output limit.'];
+                }
+                $output = (string) file_get_contents($report);
+            }
             if (trim($output) === '') {
-                $error = trim($process->getErrorOutput());
+                $error = trim($stderr !== '' ? $stderr : $process->getErrorOutput());
 
                 return ['status' => 'failed', 'output' => '',
                     'error' => ReviewText::clean($error !== '' ? $error : 'The tool returned no report.', 300)];
