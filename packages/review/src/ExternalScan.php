@@ -334,7 +334,7 @@ final class ExternalScan
     private function environment(): array
     {
         $environment = [];
-        foreach (array_keys(getenv()) as $key) {
+        foreach (array_keys((array) getenv()) as $key) {
             if (preg_match('/^(?:CODEADVISOR_|OPENAI_|ANTHROPIC_|AWS_|DB_|POSTGRES_|GITLAB_|GITHUB_|OPENCODE_|APP_KEY$|SSH_AUTH_SOCK$|GPG_AGENT_INFO$)/i', (string) $key)
                 || preg_match('/(?:TOKEN|SECRET|PASSWORD|CREDENTIAL|API_KEY)$/i', (string) $key)) {
                 $environment[$key] = false;
