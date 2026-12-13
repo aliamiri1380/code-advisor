@@ -1,0 +1,331 @@
+{
+  "cases": {
+    "civitas-core-903": "development",
+    "documenso-1141": "development",
+    "documenso-674": "development",
+    "smatchet-2635": "development",
+    "wayfare-998": "held-out"
+  },
+  "findings": {
+    "finding-001": {
+      "tool": "coderabbit",
+      "case": "civitas-core-903",
+      "id": "3943273257"
+    },
+    "finding-002": {
+      "tool": "coderabbit",
+      "case": "documenso-1141",
+      "id": "1608163042"
+    },
+    "finding-003": {
+      "tool": "codeadvisor",
+      "case": "documenso-1141",
+      "id": "6"
+    },
+    "finding-004": {
+      "tool": "coderabbit",
+      "case": "documenso-1141",
+      "id": "1608163027"
+    },
+    "finding-005": {
+      "tool": "codeadvisor",
+      "case": "wayfare-998",
+      "id": "1"
+    },
+    "finding-006": {
+      "tool": "coderabbit",
+      "case": "documenso-674",
+      "id": "1426316292"
+    },
+    "finding-007": {
+      "tool": "codeadvisor",
+      "case": "documenso-674",
+      "id": "7"
+    },
+    "finding-008": {
+      "tool": "codeadvisor",
+      "case": "civitas-core-903",
+      "id": "2"
+    },
+    "finding-009": {
+      "tool": "coderabbit",
+      "case": "documenso-674",
+      "id": "1426316172"
+    },
+    "finding-010": {
+      "tool": "coderabbit",
+      "case": "documenso-674",
+      "id": "1426316217"
+    },
+    "finding-011": {
+      "tool": "codeadvisor",
+      "case": "documenso-1141",
+      "id": "2"
+    },
+    "finding-012": {
+      "tool": "codeadvisor",
+      "case": "documenso-674",
+      "id": "3"
+    },
+    "finding-013": {
+      "tool": "codeadvisor",
+      "case": "documenso-1141",
+      "id": "9"
+    },
+    "finding-014": {
+      "tool": "codeadvisor",
+      "case": "documenso-1141",
+      "id": "7"
+    },
+    "finding-015": {
+      "tool": "coderabbit",
+      "case": "documenso-674",
+      "id": "1426316231"
+    },
+    "finding-016": {
+      "tool": "codeadvisor",
+      "case": "documenso-1141",
+      "id": "10"
+    },
+    "finding-017": {
+      "tool": "coderabbit",
+      "case": "documenso-674",
+      "id": "1426316158"
+    },
+    "finding-018": {
+      "tool": "codeadvisor",
+      "case": "documenso-1141",
+      "id": "8"
+    },
+    "finding-019": {
+      "tool": "coderabbit",
+      "case": "documenso-674",
+      "id": "1426316196"
+    },
+    "finding-020": {
+      "tool": "coderabbit",
+      "case": "documenso-1141",
+      "id": "1608163052"
+    },
+    "finding-021": {
+      "tool": "coderabbit",
+      "case": "documenso-1141",
+      "id": "1608163035"
+    },
+    "finding-022": {
+      "tool": "coderabbit",
+      "case": "smatchet-2635",
+      "id": "4817149442"
+    },
+    "finding-023": {
+      "tool": "coderabbit",
+      "case": "documenso-1141",
+      "id": "1608163072"
+    },
+    "finding-024": {
+      "tool": "coderabbit",
+      "case": "documenso-1141",
+      "id": "1608163062"
+    },
+    "finding-025": {
+      "tool": "coderabbit",
+      "case": "smatchet-2635",
+      "id": "4817149440"
+    },
+    "finding-026": {
+      "tool": "codeadvisor",
+      "case": "documenso-674",
+      "id": "5"
+    },
+    "finding-027": {
+      "tool": "codeadvisor",
+      "case": "documenso-674",
+      "id": "4"
+    },
+    "finding-028": {
+      "tool": "codeadvisor",
+      "case": "smatchet-2635",
+      "id": "1"
+    },
+    "finding-029": {
+      "tool": "coderabbit",
+      "case": "documenso-674",
+      "id": "1426316191"
+    },
+    "finding-030": {
+      "tool": "coderabbit",
+      "case": "documenso-674",
+      "id": "1426316151"
+    },
+    "finding-031": {
+      "tool": "codeadvisor",
+      "case": "documenso-1141",
+      "id": "5"
+    },
+    "finding-032": {
+      "tool": "coderabbit",
+      "case": "documenso-1141",
+      "id": "1608163074"
+    },
+    "finding-033": {
+      "tool": "coderabbit",
+      "case": "documenso-674",
+      "id": "1426316251"
+    },
+    "finding-034": {
+      "tool": "coderabbit",
+      "case": "documenso-1141",
+      "id": "1608163067"
+    },
+    "finding-035": {
+      "tool": "codeadvisor",
+      "case": "documenso-1141",
+      "id": "3"
+    },
+    "finding-036": {
+      "tool": "codeadvisor",
+      "case": "documenso-674",
+      "id": "2"
+    },
+    "finding-037": {
+      "tool": "coderabbit",
+      "case": "documenso-1141",
+      "id": "1608163037"
+    },
+    "finding-038": {
+      "tool": "coderabbit",
+      "case": "documenso-1141",
+      "id": "1608163032"
+    },
+    "finding-039": {
+      "tool": "codeadvisor",
+      "case": "documenso-1141",
+      "id": "12"
+    },
+    "finding-040": {
+      "tool": "coderabbit",
+      "case": "documenso-674",
+      "id": "1426316128"
+    },
+    "finding-041": {
+      "tool": "codeadvisor",
+      "case": "documenso-1141",
+      "id": "11"
+    },
+    "finding-042": {
+      "tool": "coderabbit",
+      "case": "documenso-674",
+      "id": "1426316236"
+    },
+    "finding-043": {
+      "tool": "coderabbit",
+      "case": "documenso-674",
+      "id": "1426316311"
+    },
+    "finding-044": {
+      "tool": "coderabbit",
+      "case": "documenso-1141",
+      "id": "1608163053"
+    },
+    "finding-045": {
+      "tool": "codeadvisor",
+      "case": "documenso-1141",
+      "id": "1"
+    },
+    "finding-046": {
+      "tool": "coderabbit",
+      "case": "documenso-674",
+      "id": "1426316286"
+    },
+    "finding-047": {
+      "tool": "codeadvisor",
+      "case": "smatchet-2635",
+      "id": "2"
+    },
+    "finding-048": {
+      "tool": "coderabbit",
+      "case": "documenso-674",
+      "id": "1426316212"
+    },
+    "finding-049": {
+      "tool": "coderabbit",
+      "case": "documenso-1141",
+      "id": "1608163046"
+    },
+    "finding-050": {
+      "tool": "codeadvisor",
+      "case": "civitas-core-903",
+      "id": "1"
+    },
+    "finding-051": {
+      "tool": "codeadvisor",
+      "case": "documenso-674",
+      "id": "1"
+    },
+    "finding-052": {
+      "tool": "coderabbit",
+      "case": "wayfare-998",
+      "id": "body:.github/scripts/auto-merge-gate.sh:293-296"
+    },
+    "finding-053": {
+      "tool": "coderabbit",
+      "case": "documenso-674",
+      "id": "1426316306"
+    },
+    "finding-054": {
+      "tool": "coderabbit",
+      "case": "documenso-674",
+      "id": "1426316138"
+    },
+    "finding-055": {
+      "tool": "coderabbit",
+      "case": "documenso-1141",
+      "id": "1608163050"
+    },
+    "finding-056": {
+      "tool": "codeadvisor",
+      "case": "documenso-1141",
+      "id": "4"
+    },
+    "finding-057": {
+      "tool": "codeadvisor",
+      "case": "documenso-674",
+      "id": "6"
+    },
+    "finding-058": {
+      "tool": "coderabbit",
+      "case": "documenso-674",
+      "id": "1426316209"
+    },
+    "finding-059": {
+      "tool": "coderabbit",
+      "case": "documenso-1141",
+      "id": "1608163056"
+    },
+    "finding-060": {
+      "tool": "coderabbit",
+      "case": "documenso-674",
+      "id": "1426316260"
+    },
+    "finding-061": {
+      "tool": "coderabbit",
+      "case": "smatchet-2635",
+      "id": "4817149448"
+    },
+    "finding-062": {
+      "tool": "coderabbit",
+      "case": "documenso-674",
+      "id": "1426316122"
+    },
+    "finding-063": {
+      "tool": "codeadvisor",
+      "case": "wayfare-998",
+      "id": "2"
+    },
+    "finding-064": {
+      "tool": "coderabbit",
+      "case": "smatchet-2635",
+      "id": "4817149437"
+    }
+  }
+}

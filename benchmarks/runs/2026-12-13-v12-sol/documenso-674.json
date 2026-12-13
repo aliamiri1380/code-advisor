@@ -1,0 +1,183 @@
+{
+    "base": "e4b7747f663412f4af6021796e423d5c5c4e86e6",
+    "head": "e79d3855349dee74be5be8a036653d267d9f9bd5",
+    "stages": {
+        "ai": "partial",
+        "security": "completed"
+    },
+    "summary": "AI read the full diff for 24 of 24 changed files. 2 of 3 batches returned a final review. Confirmed findings: 7.",
+    "findings": [
+        {
+            "title": "The upload route does not authenticate the API token",
+            "description": "The shared header schema only checks that Authorization is a string. Unlike the other document handlers, the upload handler never checks that the token exists or is unexpired before signing a private-bucket upload URL. Requests with invalid or expired credentials can therefore obtain upload URLs.",
+            "severity": "high",
+            "path": "apps/web/src/pages/api/v1/[...ts-rest].tsx",
+            "line": 118,
+            "evidence": "await getPresignPostUrl(body.fileName, body.contentType)",
+            "source": "ai",
+            "rule": "ai-review"
+        },
+        {
+            "title": "The stored token hash is itself a usable credential",
+            "description": "Token creation stores the SHA-512 digest, and authentication compares the presented credential directly with that stored value. A read-only disclosure of the token table therefore exposes immediately usable credentials for every unexpired token; the digest provides no protection against replay.",
+            "severity": "high",
+            "path": "packages/lib/server-only/public-api/get-user-by-token.ts",
+            "line": 8,
+            "evidence": "token: token,",
+            "source": "ai",
+            "rule": "ai-review"
+        },
+        {
+            "title": "Token lookup returns the credential after creation",
+            "description": "When an authenticated user looks up one of their existing tokens by ID, the new procedure returns the entire database row, including the same token value returned at creation. That makes the credential retrievable after the creation screen is dismissed, contrary to the UI's promise that it is shown only once. The lookup should return metadata without the token value.",
+            "severity": "medium",
+            "path": "packages/trpc/server/api-token-router/router.ts",
+            "line": 33,
+            "evidence": "return await getApiTokenById({",
+            "source": "ai",
+            "rule": "ai-review"
+        },
+        {
+            "title": "API token rows block deletion of their owner",
+            "description": "Once a user creates a token, PostgreSQL rejects deletion of that user row unless the token is deleted first. Expiration does not remove the reference, so even expired tokens can prevent account deletion or cleanup.",
+            "severity": "medium",
+            "path": "packages/prisma/migrations/20231123132053_public_api_api_token/migration.sql",
+            "line": 21,
+            "evidence": "ON DELETE RESTRICT",
+            "source": "ai",
+            "rule": "ai-review"
+        },
+        {
+            "title": "Document timestamp types do not match the JSON response",
+            "description": "The document response schema declares JavaScript Date objects, but JSON serialization sends timestamp strings. Typed REST clients therefore see Date in the contract while receiving strings at runtime; calling a Date method on one of those values fails. The mismatch affects list, get, and delete responses.",
+            "severity": "medium",
+            "path": "packages/trpc/api-contract/schema.ts",
+            "line": 18,
+            "evidence": "createdAt: z.date(),",
+            "source": "ai",
+            "rule": "ai-review"
+        },
+        {
+            "title": "The default upload content type is not a media type",
+            "description": "When a caller omits contentType, the request schema supplies `PDF`, and the handler forwards it as the S3 PUT ContentType. The default should be `application/pdf`; `PDF` is not a valid media type and does not identify the upload as a PDF to consumers of the object's content type.",
+            "severity": "low",
+            "path": "packages/trpc/api-contract/schema.ts",
+            "line": 47,
+            "evidence": "contentType: z.string().default('PDF'),",
+            "source": "ai",
+            "rule": "ai-review"
+        },
+        {
+            "title": "Signing failures return a status absent from the REST contract",
+            "description": "If setting recipients or fields, updating metadata, or sending the document throws, the signing handler returns 500 with a message. The contract does not declare 500, so generated clients cannot handle this response as a declared, typed signing error.",
+            "severity": "low",
+            "path": "apps/web/src/pages/api/v1/[...ts-rest].tsx",
+            "line": 220,
+            "evidence": "status: 500,",
+            "source": "ai",
+            "rule": "ai-review"
+        }
+    ],
+    "errors": {
+        "ai": "Context incomplete: A follow-up call did not finish. Repeated lookup: deleteUser. Missing evidence (model): The deleteUser implementation is needed to determine whether the existing deletion flow removes API tokens before deleting the user. Requested source @documenso/trpc/server/public-api/ts-rest was not found in the pinned source. The AI provider ended the request before returning a complete review."
+    },
+    "context": {
+        "files": 755,
+        "changed": 24,
+        "references": [
+            "apps/web/src/components/(dashboard)/layout/profile-dropdown.tsx",
+            "apps/web/src/components/(dashboard)/settings/layout/desktop-nav.tsx",
+            "packages/trpc/server/api-token-router/schema.ts",
+            "packages/app-tests/e2e/pr-718-add-stepper-component.spec.ts",
+            "packages/trpc/api-contract/contract.ts",
+            "LICENSE",
+            "README.md",
+            "package-lock.json",
+            "docker/Dockerfile",
+            "scripts/copy-pdfjs.cjs",
+            "CLA.md",
+            "SIGNING.md",
+            "MANIFEST.md",
+            ".env.example",
+            "package.json",
+            "packages/lib/server-only/user/forgot-password.ts",
+            "packages/trpc/server/field-router/schema.ts",
+            "packages/trpc/server/document-router/router.ts",
+            "apps/web/src/components/forms/token.tsx",
+            "packages/lib/server-only/user/generate-confirmation-token.ts",
+            "packages/lib/server-only/user/send-confirmation-token.ts",
+            "packages/lib/universal/upload/server-actions.ts",
+            "apps/marketing/content/blog/deploy-with-vercel-supabase-resend.mdx",
+            "apps/web/src/pages/api/v1/[...ts-rest].tsx",
+            "packages/ee/server-only/limits/server.ts",
+            "packages/trpc/server/singleplayer-router/router.ts",
+            "packages/trpc/server/trpc.ts",
+            "packages/lib/server-only/document/delete-document.ts",
+            "packages/app-tests/tsconfig.json",
+            "packages/prisma/schema.prisma",
+            "packages/trpc/client/index.ts",
+            "packages/trpc/react/index.tsx",
+            "packages/trpc/client/guards.ts",
+            "apps/web/src/app/layout.tsx",
+            "apps/marketing/src/app/layout.tsx",
+            "packages/lib/client-only/hooks/use-copy-share-link.ts",
+            "packages/ui/components/document/document-share-button.tsx",
+            "packages/email/tsconfig.json",
+            "packages/lib/tsconfig.json",
+            "packages/ui/tsconfig.json",
+            "packages/trpc/server/api-token-router/router.ts",
+            "packages/lib/server-only/recipient/set-recipients-for-document.ts",
+            "packages/lib/server-only/public-api/get-all-user-tokens.ts",
+            "packages/trpc/package.json",
+            "packages/lib/server-only/public-api/get-api-token-by-id.ts",
+            "packages/app-tests/e2e/test-auth-flow.spec.ts",
+            "packages/lib/server-only/public-api/create-api-token.ts",
+            "packages/lib/server-only/public-api/delete-api-token-by-id.ts"
+        ],
+        "omitted": 0,
+        "scanners": [
+            "credentials",
+            "transport"
+        ],
+        "scanner_status": [],
+        "indexed": 662,
+        "index_omitted": 93,
+        "cache_hits": 678,
+        "budget": 48000,
+        "tokens_upper_bound": 47962,
+        "history_count": 0,
+        "changed_sent": 24,
+        "changed_reviewed": 24,
+        "truncated": 0,
+        "change_batches": 3,
+        "reviewed_batches": 3,
+        "concluded_batches": 2,
+        "verification_pending": 0,
+        "context_pending": 3,
+        "retrieval_ms": 1501,
+        "ai_requests": 27,
+        "verification_requests": 3,
+        "context_followups": 22,
+        "input_bytes": 47362
+    },
+    "versions": {
+        "engine": "12",
+        "index": "5"
+    },
+    "model": "openai/gpt-6.2-sol",
+    "usage": {
+        "input_tokens": 259688,
+        "output_tokens": 10684,
+        "cost_usd": 2.504864,
+        "latency_ms": 156986
+    },
+    "elapsed_ms": 159174,
+    "benchmark": {
+        "model": "openai/gpt-6.2-sol",
+        "endpoint_sha256": "bcd82df2dc629df1186488b9dab791753623a749fc384c17d1f5e30fdc7e3324",
+        "context_budget": 48000,
+        "temperature": 0,
+        "completion_limit": 2000,
+        "history_sha256": null
+    }
+}

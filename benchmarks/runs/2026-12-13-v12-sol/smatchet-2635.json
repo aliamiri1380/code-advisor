@@ -1,0 +1,115 @@
+{
+    "base": "99bf78e82ad375c588268b9fda4a42cc5e86fb51",
+    "head": "b2b11704c32cab05ee7920ac106edb516af82712",
+    "stages": {
+        "ai": "completed",
+        "security": "completed"
+    },
+    "summary": "AI read the full diff for 4 of 4 changed files. 4 of 4 batches returned a final review. Confirmed findings: 2.",
+    "findings": [
+        {
+            "title": "One resolved thread can satisfy findings on two different files",
+            "description": "Each thread is indexed under both its raw and URL-encoded path, and each finding location counts matching threads independently. If the PR contains `a b.cpp` and `a%20b.cpp`, their finding links use `a%20b.cpp` and `a%2520b.cpp`, respectively. A single resolved thread on `a%20b.cpp` at the shared line matches both keys. The gate can therefore pass even though the finding on `a b.cpp` has no thread to resolve.",
+            "severity": "medium",
+            "path": ".github/actions/cr-finding-gate/action.yml",
+            "line": 1279,
+            "evidence": "else ([ $tkeys[] | select(any(.[]; . == $k)) ] | length) as $have",
+            "source": "ai",
+            "rule": "ai-review"
+        },
+        {
+            "title": "The clean-pass test contradicts the no-heading rule",
+            "description": "The verification checklist expects a clean pass when the Actionable comments heading remains above Additional comments. The verdict rules explicitly require that heading to be absent, so the described zero-finding body must retry rather than pass. A test written to the checklist would fail against an implementation that follows the verdict rules.",
+            "severity": "low",
+            "path": "docs/plans/active/cr-gate-v1-findings-layout.md",
+            "line": 171,
+            "evidence": "clean, including the heading over \"Additional comments\" \u2192 clean pass",
+            "source": "ai",
+            "rule": "ai-review"
+        }
+    ],
+    "errors": [],
+    "context": {
+        "files": 2860,
+        "changed": 4,
+        "references": [
+            "docs/plans/active/cr-gate-v1-findings-layout.md",
+            ".github/actions/cr-finding-gate/action.yml",
+            "tests/fixtures/github/basic-search.json",
+            "BUILD.md",
+            "build.sh",
+            ".p4ignore",
+            "AGENTS.md",
+            "README.md",
+            "LICENSE",
+            ".gitignore",
+            "PRIVACY.md",
+            "AI_POLICY.md",
+            ".github/workflows/cr-finding-gate.yml",
+            "tests/fixtures/github/cr_review_v1_layout_pr2620.txt",
+            "QUICKSTART.md",
+            "docs/self-improvement/categories/tooling/2026-08-16-cr-gate-greens-with-no-cr-status-on-head.md",
+            "docs/plans/shipped/merge-watcher-triage-recovery.md",
+            "scripts/dev/coderabbit-current-head.sh",
+            "docs/plans/shipped/merge-gates-ci-coderabbit-comments.md",
+            "scripts/dev/pr-status-watch.sh",
+            "docs/self-improvement/categories/tooling/2026-10-07-merge-gates-ignores-coderabbit-outside-diff-findings.md",
+            "docs/self-improvement/categories/tooling/2026-08-16-cr-gate-greens-on-rate-limited-review.md",
+            "tests/ui/CMakeLists.txt",
+            "docs/plans/shipped/shrink-over-100-line-functions.md",
+            "docs/plans/shipped/input-ux-w2-surface-leftovers.md",
+            "tools/repo-health/template.html",
+            "Source/Core/src/Ui/SmatchetStatusBarUi.cpp",
+            "Source/Core/include/Config/ConfigManager.h",
+            "tests/bats/agent_eval_run.bats",
+            "tests/ui/keybindings_editor_rebind.test.cpp",
+            "docs/self-improvement/categories/debt/2026-11-16-text-field-migration-blocked-surfaces.md",
+            "tests/ui/tracker_first_run_setup.test.cpp"
+        ],
+        "omitted": 0,
+        "scanners": [
+            "credentials",
+            "transport"
+        ],
+        "scanner_status": [],
+        "indexed": 2808,
+        "index_omitted": 52,
+        "cache_hits": 0,
+        "budget": 48000,
+        "tokens_upper_bound": 47908,
+        "history_count": 0,
+        "changed_sent": 4,
+        "changed_reviewed": 4,
+        "truncated": 0,
+        "change_batches": 4,
+        "reviewed_batches": 4,
+        "concluded_batches": 4,
+        "verification_pending": 0,
+        "context_pending": 0,
+        "retrieval_ms": 4025,
+        "ai_requests": 10,
+        "verification_requests": 2,
+        "context_followups": 4,
+        "input_bytes": 47308
+    },
+    "versions": {
+        "engine": "12",
+        "index": "5"
+    },
+    "model": "openai/gpt-6.2-sol",
+    "usage": {
+        "input_tokens": 113306,
+        "output_tokens": 6154,
+        "cost_usd": 1.152608,
+        "latency_ms": 91857
+    },
+    "elapsed_ms": 96043,
+    "benchmark": {
+        "model": "openai/gpt-6.2-sol",
+        "endpoint_sha256": "bcd82df2dc629df1186488b9dab791753623a749fc384c17d1f5e30fdc7e3324",
+        "context_budget": 48000,
+        "temperature": 0,
+        "completion_limit": 2000,
+        "history_sha256": null
+    }
+}

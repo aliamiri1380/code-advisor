@@ -1,0 +1,98 @@
+{
+    "base": "e6e9484dcc32e8f6c7ca399e55fc93f5a5593a75",
+    "head": "d828cd4cdd5616a7adef010bd8853e6062d0bb3a",
+    "stages": {
+        "ai": "completed",
+        "security": "completed"
+    },
+    "summary": "AI read the full diff for 3 of 3 changed files. 1 of 1 batches returned a final review. Confirmed findings: 2.",
+    "findings": [
+        {
+            "title": "An incomplete parenthesized verdict can pass the review gate",
+            "description": "The new pattern requires an opening parenthesis and digits but never checks for the closing parenthesis. If the selected CodeRabbit body ends with `Actionable comments posted (0`, the gate treats it as a clean review instead of holding for an unparseable verdict. With all other gates satisfied, the PR proceeds to merge handoff.",
+            "severity": "medium",
+            "path": ".github/scripts/auto-merge-gate.sh",
+            "line": 310,
+            "evidence": "[:(][[:space:]]*[0-9]+",
+            "source": "ai",
+            "rule": "ai-review"
+        },
+        {
+            "title": "An older parenthesized verdict can clear the gate for a new commit",
+            "description": "When a new PR head has no matching formal review, the gate uses the latest CodeRabbit issue comment without checking which commit it reviewed. If that comment is a parenthesized zero verdict for the previous head, this change turns what was previously an unparseable hold into a clean result. The new head can proceed to merge handoff before CodeRabbit reviews it.",
+            "severity": "medium",
+            "path": ".github/scripts/auto-merge-gate.sh",
+            "line": 293,
+            "evidence": "rabbit_body=$(gh api --paginate \"repos/$REPO/issues/$PR/comments\"",
+            "source": "ai",
+            "rule": "ai-review"
+        }
+    ],
+    "errors": [],
+    "context": {
+        "files": 911,
+        "changed": 3,
+        "references": [
+            ".github/workflows/auto-merge.yml",
+            ".github/scripts/auto-merge-gate.sh",
+            "automerge/gate_test.go",
+            "LICENSE",
+            "Makefile",
+            "README.md",
+            "Dockerfile",
+            "SECURITY.md",
+            "deps.go",
+            ".gitignore",
+            "render.yaml",
+            "CHANGELOG.md",
+            "deps_test.go",
+            ".github/workflows/malware-scan.yml",
+            "route/wire.go"
+        ],
+        "omitted": 0,
+        "scanners": [
+            "credentials",
+            "transport"
+        ],
+        "scanner_status": [],
+        "indexed": 796,
+        "index_omitted": 115,
+        "cache_hits": 0,
+        "budget": 48000,
+        "tokens_upper_bound": 37567,
+        "history_count": 0,
+        "changed_sent": 3,
+        "changed_reviewed": 3,
+        "truncated": 0,
+        "change_batches": 1,
+        "reviewed_batches": 1,
+        "concluded_batches": 1,
+        "verification_pending": 0,
+        "context_pending": 0,
+        "retrieval_ms": 899,
+        "ai_requests": 3,
+        "verification_requests": 1,
+        "context_followups": 1,
+        "input_bytes": 36967
+    },
+    "versions": {
+        "engine": "12",
+        "index": "5"
+    },
+    "model": "openai/gpt-6.2-sol",
+    "usage": {
+        "input_tokens": 24704,
+        "output_tokens": 918,
+        "cost_usd": 0.234352,
+        "latency_ms": 22612
+    },
+    "elapsed_ms": 23629,
+    "benchmark": {
+        "model": "openai/gpt-6.2-sol",
+        "endpoint_sha256": "bcd82df2dc629df1186488b9dab791753623a749fc384c17d1f5e30fdc7e3324",
+        "context_budget": 48000,
+        "temperature": 0,
+        "completion_limit": 2000,
+        "history_sha256": null
+    }
+}

@@ -1,0 +1,111 @@
+{
+    "base": "ca00dcdb2f74bed0c4be5bde07f42c0ddfc05a20",
+    "head": "c6dd301595888c7884413af9a20a9de8b99b567e",
+    "stages": {
+        "ai": "partial",
+        "security": "completed"
+    },
+    "summary": "AI read the full diff for 21 of 21 changed files. 4 of 4 batches returned a final review. Confirmed findings: 2.",
+    "findings": [
+        {
+            "title": "NamedApi removes its public three-argument constructor",
+            "description": "The record now exposes only the five-argument constructor. Java consumers that construct NamedApi with slug, standard, and version can no longer compile against this API; already compiled consumers calling the old constructor fail with NoSuchMethodError when run against the new version.",
+            "severity": "medium",
+            "path": "config-adapter/config-adapter-api/src/main/java/de/civitascore/configadapter/model/dataset/NamedApi.java",
+            "line": 44,
+            "evidence": "String slug, String standard, String version, String name, String description",
+            "source": "ai",
+            "rule": "ai-review"
+        },
+        {
+            "title": "Default backend build depends on a merge-request-specific snapshot",
+            "description": "The backend now defaults to the MR 903 coordinates. The supplied adapter CI derives a different version for develop, releases, and other merge requests. A backend build without a version override fails dependency resolution if its Maven repositories contain the normal branch artifact but not the MR 903 snapshot.",
+            "severity": "medium",
+            "path": "portal-backend/pom.xml",
+            "line": 57,
+            "evidence": "<config-adapter.version>1.0.2-MR-903-SNAPSHOT</config-adapter.version>",
+            "source": "ai",
+            "rule": "ai-review"
+        }
+    ],
+    "errors": {
+        "ai": "Context incomplete: Repeated lookup: NamedApi. Repeated lookup: GeoServerSagaHandler. Missing evidence (model): The workspace snapshot and restore code in GeoServerSagaHandler is needed to determine whether a failed update restores the existing WMS title and abstract. Repeated lookup: resolveServiceAbstract. Missing evidence (model): The full GeoServerSagaHandler source is needed to determine whether the new helper calls resolve and whether WMS metadata is read from the OWS entry. Repeated lookup: config-adapter/config-adapter-geoserver/src/main/java/de/civitascore/configadapter/geoserver/GeoServerSagaHandler.java. Missing evidence (model): The saga NamedApi payload declaration is missing, so the new five-argument constructor call cannot be checked for compilation."
+    },
+    "context": {
+        "files": 2776,
+        "changed": 21,
+        "references": [
+            "config-adapter/config-adapter-geoserver/src/main/java/de/civitascore/configadapter/geoserver/GeoServerSagaHandler.java",
+            "config-adapter/config-adapter-geoserver/README.md",
+            "portal-frontend/src/app/(main)/datasets/[datasetId]/data-flow/pipeline-editor/_components/mapping-editor/schema/modelAdapter.ts",
+            "config-adapter/config-adapter-geoserver/src/test/java/de/civitascore/configadapter/geoserver/GeoServerSagaHandlerIT.java",
+            "portal-backend/src/testIntegration/java/de/civitascore/portal/contract/DataSourceContractIntegrationTest.java",
+            "LICENSE",
+            "AGENTS.md",
+            "README.md",
+            "SECURITY.md",
+            "README-de.md",
+            "model-forge/pom.xml",
+            "model-forge/README.md",
+            "config-adapter/config-adapter-geoserver/src/test/java/de/civitascore/configadapter/geoserver/GeoServerSagaHandlerTest.java",
+            "portal-backend/src/testIntegration/java/de/civitascore/portal/migration/FrostSinkPortMigrationIntegrationTest.java",
+            "config-adapter/config-adapter-postgis/src/main/java/de/civitascore/configadapter/postgis/PostgisSagaHandler.java",
+            "model-forge/model-forge-contract/src/main/java/de/civitascore/modelforge/contract/CreateArtifactCommand.java",
+            ".gitignore",
+            "config-adapter/LICENSE",
+            "model-forge/model-forge-contract/README.md",
+            "dev-environment/geoserver/init/01_schema.sql",
+            "config-adapter/config-adapter-geoserver/src/test/java/de/civitascore/configadapter/geoserver/GeoServerAdapterIT.java",
+            "TRADEMARK.md",
+            "api/portal-backend/bruno-api/dataset-saga-workflow/4-create-dataset.bru",
+            ".gitlab/ci/config-adapter.yml",
+            "portal-backend/src/main/java/de/civitascore/portal/messaging/saga/DataSetSagaPublisher.java",
+            "portal-backend/src/main/java/de/civitascore/portal/service/DataSetService.java"
+        ],
+        "omitted": 0,
+        "scanners": [
+            "credentials",
+            "transport"
+        ],
+        "scanner_status": [],
+        "indexed": 2769,
+        "index_omitted": 7,
+        "cache_hits": 2755,
+        "budget": 48000,
+        "tokens_upper_bound": 47797,
+        "history_count": 0,
+        "changed_sent": 21,
+        "changed_reviewed": 21,
+        "truncated": 0,
+        "change_batches": 4,
+        "reviewed_batches": 4,
+        "concluded_batches": 4,
+        "verification_pending": 0,
+        "context_pending": 4,
+        "retrieval_ms": 3449,
+        "ai_requests": 16,
+        "verification_requests": 3,
+        "context_followups": 9,
+        "input_bytes": 47197
+    },
+    "versions": {
+        "engine": "12",
+        "index": "5"
+    },
+    "model": "openai/gpt-6.2-sol",
+    "usage": {
+        "input_tokens": 163631,
+        "output_tokens": 6286,
+        "cost_usd": 1.560488,
+        "latency_ms": 114749
+    },
+    "elapsed_ms": 118723,
+    "benchmark": {
+        "model": "openai/gpt-6.2-sol",
+        "endpoint_sha256": "bcd82df2dc629df1186488b9dab791753623a749fc384c17d1f5e30fdc7e3324",
+        "context_budget": 48000,
+        "temperature": 0,
+        "completion_limit": 2000,
+        "history_sha256": null
+    }
+}

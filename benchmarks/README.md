@@ -2,11 +2,52 @@
 
 ## Current engine status
 
-The published scores below are for **CodeAdvisor engine v3, index v3, and Qwen2.5-Coder 3B**. [Engine v12](../packages/review/src/ReviewEngine.php) adds second-hop caller retrieval and optional Gitleaks, Semgrep, OSV, Trivy, and Checkov integration, but has no adjudicated accuracy score yet.
+The **engine v12, index 5** comparison below is the current same-data result: GPT-6.2 Sol at a 48,000-token budget on the five archived public changes. It reaches **84.0% actionable precision and 28.6% distinct-issue recall**, against **48.7% and 30.2%** for the archived CodeRabbit comments. Three of the five AI runs are partial, so recall is a lower bound. The older v3 pilot and its frozen scores remain below for reproduction.
+
+[Engine v12](../packages/review/src/ReviewEngine.php) adds second-hop caller retrieval, language-aware declarations, caller ranking, and optional Gitleaks, Semgrep, OSV, Trivy, and Checkov integration. Scanner adapters remain unexercised against real binaries on this machine because none are installed.
 
 With a scripted reviewer, v9 covered all diff batches on all four development changes at both Standard and Deep. Documenso #1141 went from **24/41 files** at Standard and **36/41** at Deep on v8 to **41/41** at both depths. Standard finished all 34 batches across four slices; Deep finished all 18 across two. The scripted reviewer returned a final answer for each batch without asking for more context or proposing findings. This measures diff coverage only.
 
 The quality target is to at least match CodeRabbit on **actionable precision and distinct-issue recall** on the same pinned, repository-disjoint held-out changes, with critical and high-severity misses reported separately. Use the development cases to diagnose missed diffs, missing source context, discovery misses, and verification rejections. Freeze the engine and model settings before held-out scoring, and use fresh source-blind adjudication for new findings. The pilot's single held-out change is too small for a general parity claim.
+
+## Engine v12 hosted-model run (December 13, 2026)
+
+This run reuses the five pinned changes, the frozen **63 reference issues**, and the same 39 archived CodeRabbit candidates. Settings were fixed before scoring: engine `12`, index `5`, commit `2713bd1`, model `openai/gpt-6.2-sol`, temperature 0, 48,000-token context budget, 2,000-token completion cap, empty history, built-in security stage. No external scanner binary was installed, so only the credential and transport rules ran.
+
+| Case | Split | AI / security | Findings | Actionable | Distinct reference issues | Tokens in / out | Cost | Elapsed |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| [Documenso #674](https://github.com/documenso/documenso/pull/674#pullrequestreview-1781167941) | Development | Partial / complete | 7 | 5 | 4 | 259,688 / 10,684 | $2.50 | 159 s |
+| [Documenso #1141](https://github.com/documenso/documenso/pull/1141#pullrequestreview-2068369351) | Development | Partial / complete | 12 | 11 | 9 | 650,960 / 24,720 | $6.20 | 398 s |
+| [Smatchet #2635](https://github.com/alexandrosk0/Smatchet/pull/2635#pullrequestreview-6211152281) | Development | Complete / complete | 2 | 2 | 2 | 113,306 / 6,154 | $1.15 | 96 s |
+| [Civitas Core !903](https://gitlab.com/civitas-connect/civitas-core/civitas-core-v2/civitas-core-platform/-/merge_requests/903#note_3943273257) | Development | Partial / complete | 2 | 1 | 1 | 163,631 / 6,286 | $1.56 | 119 s |
+| [Wayfare #998](https://github.com/Wayfare-labs/wayfare/pull/998#pullrequestreview-6130528720) | Held-out | Complete / complete | 2 | 2 | 2 | 24,704 / 918 | $0.23 | 24 s |
+| **Total** | | | **25** | **21** | **18** | **1,212,289 / 48,762** | **$11.65** | **795 s** |
+
+| Split | Tool | Actionable precision | Distinct-issue recall | Non-actionable | Duplicates | Critical/high missed |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| All | CodeAdvisor v12 + GPT-6.2 Sol | 84.0% (21/25) | 28.6% (18/63) | 4 | 3 | 6 of 7 |
+| All | Archived CodeRabbit comments | 48.7% (19/39) | 30.2% (19/63) | 20 | 0 | 6 of 7 |
+| Development | CodeAdvisor v12 + GPT-6.2 Sol | 82.6% (19/23) | 26.7% (16/60) | 4 | 3 | 6 of 6 |
+| Development | Archived CodeRabbit comments | 47.4% (18/38) | 30.0% (18/60) | 20 | 0 | 6 of 6 |
+| Held-out | CodeAdvisor v12 + GPT-6.2 Sol | 100% (2/2) | 66.7% (2/3) | 0 | 0 | 0 |
+| Held-out | Archived CodeRabbit comments | 100% (1/1) | 33.3% (1/3) | 0 | 0 | 0 |
+
+CodeAdvisor recovered 18 issues, 12 of which require unchanged code, against 19 and 9 for CodeRabbit. Both tools missed the same six high-severity issues; CodeAdvisor's held-out finding covered the high-severity stale-verdict issue that CodeRabbit's archived comment also covered.
+
+Caveats for this result:
+
+- **Partial runs lower recall.** Documenso #674, Documenso #1141, and Civitas !903 stopped with an incomplete follow-up or repeated lookup, so 28.6% is a floor for this configuration. Smatchet and Wayfare completed both stages.
+- **Adjudication was not source-blind.** One assistant verified each of the 25 findings against the pinned snapshots and reused the frozen CodeRabbit verdicts, rather than using four source-blind reviewers per repository. The checked locations are in [`adjudication.md`](runs/2026-12-13-v12-sol/adjudication.md).
+- **CodeRabbit's side is historical.** These are its archived public comments, not a rerun with GPT-6.2 Sol or with the same budget. The comparison is same-data but not same-model.
+- **One actionable finding is outside the frozen set.** The upload `contentType` default (`PDF`) is real but has no frozen issue; the scorer does not credit it against the 63-issue set.
+- **One engine false positive was rejected.** The claimed missing `FieldType` enum values are added by an earlier migration.
+- **Five changes cannot establish general parity.** The held-out split has one change. Treat this as a same-data signal, not a product-level claim.
+
+Saved inputs and outputs: [`runs/2026-12-13-v12-sol/`](runs/2026-12-13-v12-sol/) (five results, packet, key, verdicts, scores, manifest, adjudication).
+
+## CodeRabbit's published 69-issue data
+
+CodeRabbit's December 11, 2026 article, [“GPT-6.3 Astra for code review: Should you switch?”](https://www.coderabbit.ai/blog/gpt-6-3-astra-code-review), reports 69 known open-source issues replayed with recorded inputs. It publishes aggregate recall, precision, comment counts, and timing, but no repository list, PR identifiers, issue list, scoring script, or downloadable dataset. Its own text says a head-to-head comparison “would require the same PRs, the same scoring rules, and comparable settings”. The 69-issue set is therefore internal, and its published percentages (for example 68.8% recall / 31.5% precision for GPT-6.3 Astra) are context only. The five archived public changes above are the available same-data substitute.
 
 ## Archived pilot: engine v3
 
@@ -80,6 +121,14 @@ diff -r benchmarks/fixtures "$fixture_dir"
 ```
 
 For new comparisons, configure an authorized OpenAI-compatible benchmark endpoint and a fixed model revision using `CODEADVISOR_AI_BASE_URL`, `CODEADVISOR_AI_MODEL`, and `CODEADVISOR_AI_KEY`. Record the engine commit and keep the endpoint, model, and context budget fixed across the comparison. Save new runs outside `benchmarks/results/`, which contains the v3 runs used to reproduce the archived scores. The PHP runner requires Composer dependencies and PDO SQLite and records the model settings with the result.
+
+The December 13 v12 run used `php benchmarks/run.php "$clone" "$base" "$head" 48000` for each pinned case with the settings in [`runs/2026-12-13-v12-sol/manifest.json`](runs/2026-12-13-v12-sol/manifest.json). Its packet, key, verdicts, and scores are saved in that directory. Regenerate the report with:
+
+```sh
+python3 benchmarks/benchmark.py score \
+    benchmarks/runs/2026-12-13-v12-sol/packet/key.json \
+    benchmarks/runs/2026-12-13-v12-sol/verdicts.json
+```
 
 To rerun using the pilot model, use the [pinned GGUF revision](https://huggingface.co/Qwen/Qwen2.5-Coder-3B-Instruct-GGUF/tree/f74adce6aa16316c625447af059dbebe4983757c), verify its SHA-256 against the manifest, and serve it through the named llama.cpp build:
 

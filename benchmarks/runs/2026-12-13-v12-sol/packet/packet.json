@@ -1,0 +1,559 @@
+{
+  "cases": [
+    {
+      "id": "civitas-core-903",
+      "split": "development",
+      "git_url": "https://gitlab.com/civitas-connect/civitas-core/civitas-core-v2/civitas-core-platform.git",
+      "base": "ca00dcdb2f74bed0c4be5bde07f42c0ddfc05a20",
+      "head": "c6dd301595888c7884413af9a20a9de8b99b567e",
+      "history_cutoff": "2026-10-02T07:30:01.912Z"
+    },
+    {
+      "id": "documenso-1141",
+      "split": "development",
+      "git_url": "https://github.com/documenso/documenso.git",
+      "base": "d37edc43514b7d9f875acb969b42d7dbf2fb8ff5",
+      "head": "330cc0f7c5fa53e407a73eb85813487d85ed09dc",
+      "history_cutoff": "2024-05-21T11:31:08Z"
+    },
+    {
+      "id": "documenso-674",
+      "split": "development",
+      "git_url": "https://github.com/documenso/documenso.git",
+      "base": "e4b7747f663412f4af6021796e423d5c5c4e86e6",
+      "head": "e79d3855349dee74be5be8a036653d267d9f9bd5",
+      "history_cutoff": "2023-12-14T07:29:07Z"
+    },
+    {
+      "id": "smatchet-2635",
+      "split": "development",
+      "git_url": "https://github.com/alexandrosk0/Smatchet.git",
+      "base": "99bf78e82ad375c588268b9fda4a42cc5e86fb51",
+      "head": "b2b11704c32cab05ee7920ac106edb516af82712",
+      "history_cutoff": "2026-12-06T14:14:57Z"
+    },
+    {
+      "id": "wayfare-998",
+      "split": "held-out",
+      "git_url": "https://github.com/Wayfare-labs/wayfare.git",
+      "base": "e6e9484dcc32e8f6c7ca399e55fc93f5a5593a75",
+      "head": "d828cd4cdd5616a7adef010bd8853e6062d0bb3a",
+      "history_cutoff": "2026-12-01T11:42:24Z"
+    }
+  ],
+  "findings": [
+    {
+      "id": "finding-001",
+      "case": "civitas-core-903",
+      "text": "**A malformed `namedApis` entry now fails every workspace step.**\n\n`owsNamedApi` calls `mapList` and `stringValue`. Both throw `IllegalArgumentException` when `namedApis` has the wrong shape or when `standard`, `name`, or `description` is not a string. `createWorkspace` evaluates `resolveServiceTitle` and `resolveServiceAbstract` before it calls `enableWorkspaceWmsService`. The exception therefore escapes the best-effort WMS block. It fails `CREATE_WORKSPACE`, `PROVISION_WORKSPACE`, and `UPDATE_WORKSPACE`, and the orchestrator starts compensation. The README says a WMS settings failure \"is logged, not fatal\". This shape is unlikely while the portal is the only producer. If WMS metadata must stay non-fatal, resolve the title and abstract inside a guarded block and fall back to `datasetName` or the workspace name.",
+      "path": "config-adapter/config-adapter-geoserver/src/main/java/de/civitascore/configadapter/geoserver/GeoServerSagaHandler.java",
+      "side": "head",
+      "line": 1321
+    },
+    {
+      "id": "finding-002",
+      "case": "documenso-1141",
+      "text": "Consider finding a more efficient solution than the current workaround for TailwindCSS JIT issues.",
+      "path": "packages/ui/primitives/template-flow/add-template-fields.tsx",
+      "side": "head",
+      "line": 72
+    },
+    {
+      "id": "finding-003",
+      "case": "documenso-1141",
+      "text": "The first click on an unlabeled checkbox submits an empty value\n\nWhen no label is available, the click handler schedules a state update to mark the checkbox as checked but then invokes a signing callback that still sees the previous state. The checkbox appears checked locally while the signing request carries an empty string rather than the checked value.",
+      "path": "apps/web/src/app/(signing)/sign/[token]/checkbox-field.tsx",
+      "side": "head",
+      "line": 75
+    },
+    {
+      "id": "finding-004",
+      "case": "documenso-1141",
+      "text": "Optimize data fetching logic.\n\nThe data fetching for templates and documents could be optimized by combining them into a single query if possible, or by using a more efficient querying strategy to reduce the number of requests.",
+      "path": "packages/ui/primitives/document-flow/field-item-advanced-settings.tsx",
+      "side": "head",
+      "line": 101
+    },
+    {
+      "id": "finding-005",
+      "case": "wayfare-998",
+      "text": "An incomplete parenthesized verdict can pass the review gate\n\nThe new pattern requires an opening parenthesis and digits but never checks for the closing parenthesis. If the selected review bot body ends with `Actionable comments posted (0`, the gate treats it as a clean review instead of holding for an unparseable verdict. With all other gates satisfied, the PR proceeds to merge handoff.",
+      "path": ".github/scripts/auto-merge-gate.sh",
+      "side": "head",
+      "line": 310
+    },
+    {
+      "id": "finding-006",
+      "case": "documenso-674",
+      "text": "Consider adding error handling for the `copy` operation in the `copyToken` function.",
+      "path": "apps/web/src/components/forms/token.tsx",
+      "side": "head",
+      "line": 77
+    },
+    {
+      "id": "finding-007",
+      "case": "documenso-674",
+      "text": "Signing failures return a status absent from the REST contract\n\nIf setting recipients or fields, updating metadata, or sending the document throws, the signing handler returns 500 with a message. The contract does not declare 500, so generated clients cannot handle this response as a declared, typed signing error.",
+      "path": "apps/web/src/pages/api/v1/[...ts-rest].tsx",
+      "side": "head",
+      "line": 220
+    },
+    {
+      "id": "finding-008",
+      "case": "civitas-core-903",
+      "text": "Default backend build depends on a merge-request-specific snapshot\n\nThe backend now defaults to the MR 903 coordinates. The supplied adapter CI derives a different version for develop, releases, and other merge requests. A backend build without a version override fails dependency resolution if its Maven repositories contain the normal branch artifact but not the MR 903 snapshot.",
+      "path": "portal-backend/pom.xml",
+      "side": "head",
+      "line": 57
+    },
+    {
+      "id": "finding-009",
+      "case": "documenso-674",
+      "text": "Potential security issue: Directly returning exception messages to the client could leak sensitive information. Consider using generic error messages for the client.",
+      "path": "apps/web/src/pages/api/v1/[...ts-rest].tsx",
+      "side": "head",
+      "line": 30
+    },
+    {
+      "id": "finding-010",
+      "case": "documenso-674",
+      "text": "Code repetition: Consider refactoring the repeated token checks into a middleware function to improve maintainability.",
+      "path": "apps/web/src/pages/api/v1/[...ts-rest].tsx",
+      "side": "head",
+      "line": 150
+    },
+    {
+      "id": "finding-011",
+      "case": "documenso-1141",
+      "text": "Signature insertion reads custom text instead of the signature pad\n\nWhen a user draws a signature and clicks the PDF signature field, validation checks the signature pad value, but insertion uses `customText` as the signature image. With the default empty custom text, the local field is marked inserted without the drawn signature; with custom text present, that text is used as image data instead.",
+      "path": "packages/ui/primitives/document-flow/add-signature.tsx",
+      "side": "head",
+      "line": 218
+    },
+    {
+      "id": "finding-012",
+      "case": "documenso-674",
+      "text": "Token lookup returns the credential after creation\n\nWhen an authenticated user looks up one of their existing tokens by ID, the new procedure returns the entire database row, including the same token value returned at creation. That makes the credential retrievable after the creation screen is dismissed, contrary to the UI's promise that it is shown only once. The lookup should return metadata without the token value.",
+      "path": "packages/trpc/server/api-token-router/router.ts",
+      "side": "head",
+      "line": 33
+    },
+    {
+      "id": "finding-013",
+      "case": "documenso-1141",
+      "text": "Reopening advanced settings can restore old values over pending edits\n\nFor an existing field with saved metadata, save a change in the advanced settings panel, then reopen it before submitting the field step. The panel initially reads the pending values from local storage, but the fetched server metadata replaces them when it is available. Saving the panel again can write the old values back into the form and discard the earlier edit.",
+      "path": "packages/ui/primitives/document-flow/field-item-advanced-settings.tsx",
+      "side": "head",
+      "line": 140
+    },
+    {
+      "id": "finding-014",
+      "case": "documenso-1141",
+      "text": "Number fields submit nonnumeric input\n\nThe number dialog accepts free text and enables Save number for any nonempty value. Entering letters or whitespace therefore sends a signing request instead of prompting the signer to correct the input.",
+      "path": "apps/web/src/app/(signing)/sign/[token]/number.tsx",
+      "side": "head",
+      "line": 207
+    },
+    {
+      "id": "finding-015",
+      "case": "documenso-674",
+      "text": "Potential null reference: Add a check for the existence of the document after retrieving it to avoid runtime errors.",
+      "path": "apps/web/src/pages/api/v1/[...ts-rest].tsx",
+      "side": "head",
+      "line": 161
+    },
+    {
+      "id": "finding-016",
+      "case": "documenso-1141",
+      "text": "Number format selections are not saved\n\nSelecting a format for a number field only changes the dropdown's internal selection. The dropdown never updates `fieldState.format`, so Save submits the previous format instead of the selected one.",
+      "path": "packages/ui/primitives/document-flow/field-item-advanced-settings.tsx",
+      "side": "head",
+      "line": 281
+    },
+    {
+      "id": "finding-017",
+      "case": "documenso-674",
+      "text": "The error message 'Token not found' could potentially reveal to an unauthorized user whether a token exists. Consider using a more generic error message that does not differentiate between a non-existent token and an invalid one.",
+      "path": "packages/lib/server-only/public-api/get-user-by-token.ts",
+      "side": "head",
+      "line": 18
+    },
+    {
+      "id": "finding-018",
+      "case": "documenso-1141",
+      "text": "Editing a template omits existing field settings from the save payload\n\nThe template field form initializes existing fields without copying their metadata. It only adds metadata when advanced settings are explicitly saved for a field. Opening a template with configured fields, changing only a field's position, and saving therefore submits those fields without their existing settings.",
+      "path": "packages/ui/primitives/template-flow/add-template-fields.tsx",
+      "side": "head",
+      "line": 189
+    },
+    {
+      "id": "finding-019",
+      "case": "documenso-674",
+      "text": "The error message in the toast incorrectly refers to deleting a \"team\" instead of a \"token\".",
+      "path": "apps/web/src/components/(dashboard)/settings/token/delete-token-dialog.tsx",
+      "side": "head",
+      "line": 91
+    },
+    {
+      "id": "finding-020",
+      "case": "documenso-1141",
+      "text": "Optimize rendering by memoizing components that depend on specific props.\n\nConsider using `React.memo` for components that are re-rendered often but depend on specific props, such as `Dialog` and `RadioGroupItem`.",
+      "path": "apps/web/src/app/(signing)/sign/[token]/radio-field.tsx",
+      "side": "head",
+      "line": 224
+    },
+    {
+      "id": "finding-021",
+      "case": "documenso-1141",
+      "text": "Consider refining the handling of `customText` for `CHECKBOX` and `DROPDOWN` fields.\n\nFor `CHECKBOX`, it might be more appropriate to return a boolean value, and for `DROPDOWN`, the selected option's value should be returned instead of `signer.customText`.",
+      "path": "packages/trpc/server/singleplayer-router/helper.ts",
+      "side": "head",
+      "line": 29
+    },
+    {
+      "id": "finding-022",
+      "case": "smatchet-2635",
+      "text": "**Change the heading-present expectation to retry.** `tests/bats/cr_finding_gate.bats:2991-2994` requires retry when `## Actionable comments` remains without counted findings. This bullet promises clean success and contradicts Lines 71-76. Document clean success without the heading and retry with the heading.",
+      "path": "docs/plans/active/cr-gate-v1-findings-layout.md",
+      "side": "head",
+      "line": 171
+    },
+    {
+      "id": "finding-023",
+      "case": "documenso-1141",
+      "text": "Enhance user experience by providing feedback or disabling buttons when actions are not applicable.\n\nConsider disabling the settings button when no advanced settings are available, providing clear feedback to the user about the available actions.",
+      "path": "packages/ui/primitives/document-flow/field-item.tsx",
+      "side": "head",
+      "line": 323
+    },
+    {
+      "id": "finding-024",
+      "case": "documenso-1141",
+      "text": "Refactor class name concatenation to improve readability and maintainability.",
+      "path": "packages/ui/primitives/document-flow/single-player-mode-fields.tsx",
+      "side": "head",
+      "line": 127
+    },
+    {
+      "id": "finding-025",
+      "case": "smatchet-2635",
+      "text": "**Unresolved threads with an unreadable first author are dropped.**\n\n`.github/actions/cr-finding-gate/action.yml:1263-1268` accepts a thread whose first comment has no readable `author`. `is_cr` (line 1238) returns false for a null author, so line 1268 removes that thread from `$crt`. `PullRequestReviewComment.author` is nullable, and GitHub returns null for deleted accounts. An unresolved thread with a null first author can then leave the open-thread count, and the clean branch can post success.\n\nTreat an unresolved thread with a null first-comment author as unreadable data and retry. Apply the same rule as the other unreadable-thread checks on lines 1263-1266.",
+      "path": ".github/actions/cr-finding-gate/action.yml",
+      "side": "head",
+      "line": 1268
+    },
+    {
+      "id": "finding-026",
+      "case": "documenso-674",
+      "text": "Document timestamp types do not match the JSON response\n\nThe document response schema declares JavaScript Date objects, but JSON serialization sends timestamp strings. Typed REST clients therefore see Date in the contract while receiving strings at runtime; calling a Date method on one of those values fails. The mismatch affects list, get, and delete responses.",
+      "path": "packages/trpc/api-contract/schema.ts",
+      "side": "head",
+      "line": 18
+    },
+    {
+      "id": "finding-027",
+      "case": "documenso-674",
+      "text": "API token rows block deletion of their owner\n\nOnce a user creates a token, PostgreSQL rejects deletion of that user row unless the token is deleted first. Expiration does not remove the reference, so even expired tokens can prevent account deletion or cleanup.",
+      "path": "packages/prisma/migrations/20231123132053_public_api_api_token/migration.sql",
+      "side": "head",
+      "line": 21
+    },
+    {
+      "id": "finding-028",
+      "case": "smatchet-2635",
+      "text": "One resolved thread can satisfy findings on two different files\n\nEach thread is indexed under both its raw and URL-encoded path, and each finding location counts matching threads independently. If the PR contains `a b.cpp` and `a%20b.cpp`, their finding links use `a%20b.cpp` and `a%2520b.cpp`, respectively. A single resolved thread on `a%20b.cpp` at the shared line matches both keys. The gate can therefore pass even though the finding on `a b.cpp` has no thread to resolve.",
+      "path": ".github/actions/cr-finding-gate/action.yml",
+      "side": "head",
+      "line": 1279
+    },
+    {
+      "id": "finding-029",
+      "case": "documenso-674",
+      "text": "The `onClick` handler for the cancel button is incorrect; it should be a function that toggles the `isOpen` state.",
+      "path": "apps/web/src/components/(dashboard)/settings/token/delete-token-dialog.tsx",
+      "side": "head",
+      "line": 154
+    },
+    {
+      "id": "finding-030",
+      "case": "documenso-674",
+      "text": "The `GetDocumentsQuerySchema` uses strings for `page` and `perPage`. Typically, these parameters are integers. Verify if the API expects these as strings or if they should be converted to integers.",
+      "path": "packages/trpc/api-contract/schema.ts",
+      "side": "head",
+      "line": 8
+    },
+    {
+      "id": "finding-031",
+      "case": "documenso-1141",
+      "text": "Dropdown signing does not offer any choices\n\nOpening a dropdown field shows a free-text input instead of a list of options. Signers cannot see or select the intended choices, and the component submits whatever nonempty text they type.",
+      "path": "apps/web/src/app/(signing)/sign/[token]/dropdown-field.tsx",
+      "side": "head",
+      "line": 178
+    },
+    {
+      "id": "finding-032",
+      "case": "documenso-1141",
+      "text": "Refactor conditional class application to improve readability and maintainability.",
+      "path": "packages/ui/primitives/document-flow/field-item.tsx",
+      "side": "head",
+      "line": 230
+    },
+    {
+      "id": "finding-033",
+      "case": "documenso-674",
+      "text": "The `token` field in the `ApiToken` model is sensitive information and should be stored securely. Consider hashing or encrypting this field before persisting it to the database.",
+      "path": "packages/prisma/schema.prisma",
+      "side": "head",
+      "line": 74
+    },
+    {
+      "id": "finding-034",
+      "case": "documenso-1141",
+      "text": "Add error handling for the `createSinglePlayerDocument` function to improve robustness.",
+      "path": "apps/marketing/src/app/(marketing)/singleplayer/client.tsx",
+      "side": "head",
+      "line": 137
+    },
+    {
+      "id": "finding-035",
+      "case": "documenso-1141",
+      "text": "New field types are marked inserted without their own values\n\nNumber, radio, checkbox, and dropdown insertion validates optional form properties that have no corresponding controls in this form, then copies `customText` instead. Clicking one of these fields with its own value unset still marks it inserted with empty or unrelated text, so the inserted-field check cannot catch the missing value.",
+      "path": "packages/ui/primitives/document-flow/add-signature.tsx",
+      "side": "head",
+      "line": 199
+    },
+    {
+      "id": "finding-036",
+      "case": "documenso-674",
+      "text": "The stored token hash is itself a usable credential\n\nToken creation stores the SHA-512 digest, and authentication compares the presented credential directly with that stored value. A read-only disclosure of the token table therefore exposes immediately usable credentials for every unexpired token; the digest provides no protection against replay.",
+      "path": "packages/lib/server-only/public-api/get-user-by-token.ts",
+      "side": "head",
+      "line": 8
+    },
+    {
+      "id": "finding-037",
+      "case": "documenso-1141",
+      "text": "> [!TIP]\n> Codebase Verification\n\nThe search results indicate that `field.nativeId` is used in multiple places, but the specific check in `field-item-advanced-settings.tsx` only ensures that `field.nativeId` is not `undefined`. This does not guarantee that `field.nativeId` is a number.\n\nTo handle potential undefined values gracefully and ensure `field.nativeId` is a number, you should add a more robust validation. For example, you can use `Number.isFinite` to check if `field.nativeId` is a finite number.\n\n- **Location to update:**\n  - `packages/ui/primitives/document-flow/field-item-advanced-settings.tsx`\n\nConsider updating the check to:",
+      "path": "packages/ui/primitives/document-flow/field-item-advanced-settings.tsx",
+      "side": "head",
+      "line": 114
+    },
+    {
+      "id": "finding-038",
+      "case": "documenso-1141",
+      "text": "Improve error handling in the save function.\n\nThe error handling in `handleOnGoNextClick` could be improved by providing more specific error messages based on the type of error encountered. Additionally, consider abstracting the localStorage operations into a separate utility function to clean up the component logic.",
+      "path": "packages/ui/primitives/document-flow/field-item-advanced-settings.tsx",
+      "side": "head",
+      "line": 211
+    },
+    {
+      "id": "finding-039",
+      "case": "documenso-1141",
+      "text": "The unsigned signature button no longer fills its field\n\nThe comma expression discards the classes returned by `cn` and applies only the Caveat font class. An unsigned signature field therefore loses the full-size button that previously covered the card, so clicking outside the smaller button no longer invokes the signature action.",
+      "path": "packages/ui/primitives/document-flow/single-player-mode-fields.tsx",
+      "side": "head",
+      "line": 125
+    },
+    {
+      "id": "finding-040",
+      "case": "documenso-674",
+      "text": "The `where` clause in the Prisma delete operation is incorrectly structured. Prisma expects a single object with fields that uniquely identify the record. If `id` and `userId` are used together as a composite key, they should be nested within an object that represents the unique constraint in the Prisma schema.",
+      "path": "packages/lib/server-only/public-api/delete-api-token-by-id.ts",
+      "side": "head",
+      "line": 14
+    },
+    {
+      "id": "finding-041",
+      "case": "documenso-1141",
+      "text": "Unlabeled number fields are displayed as radio fields\n\nBefore a number field is filled, its visible fallback label is Radio when no custom label is set. The signer sees the wrong field type until they open the number-entry dialog.",
+      "path": "apps/web/src/app/(signing)/sign/[token]/number.tsx",
+      "side": "head",
+      "line": 162
+    },
+    {
+      "id": "finding-042",
+      "case": "documenso-674",
+      "text": "The implementation of `createApiToken` includes a comment indicating it's a quick implementation for testing that needs double-checking. Ensure that the token generation and storage logic is secure and robust, especially since this is part of a public-facing API.",
+      "path": "packages/lib/server-only/public-api/create-api-token.ts",
+      "side": "head",
+      "line": 34
+    },
+    {
+      "id": "finding-043",
+      "case": "documenso-674",
+      "text": "The expiration date should be calculated from the `expires` property, not `createdAt`.",
+      "path": "apps/web/src/components/forms/token.tsx",
+      "side": "head",
+      "line": 150
+    },
+    {
+      "id": "finding-044",
+      "case": "documenso-1141",
+      "text": "Consider refactoring the `onRemove` function to handle potential errors more gracefully.",
+      "path": "apps/web/src/app/(signing)/sign/[token]/radio-field.tsx",
+      "side": "head",
+      "line": 143
+    },
+    {
+      "id": "finding-045",
+      "case": "documenso-1141",
+      "text": "The migration does not add the new PostgreSQL enum values\n\nThe Prisma schema adds NUMBER, RADIO, CHECKBOX, and DROPDOWN to FieldType, but the SQL migration only adds the fieldMeta column. On a database upgraded with this migration, creating a field of any of the four new types fails because PostgreSQL still has the old enum values.",
+      "path": "packages/prisma/migrations/20240507131804_add_field_meta_for_advanced_fields/migration.sql",
+      "side": "head",
+      "line": 2
+    },
+    {
+      "id": "finding-046",
+      "case": "documenso-674",
+      "text": "Consider setting `showNewToken` to `false` directly in `onDelete` instead of toggling it to ensure the UI state is consistent with user actions.",
+      "path": "apps/web/src/components/forms/token.tsx",
+      "side": "head",
+      "line": 67
+    },
+    {
+      "id": "finding-047",
+      "case": "smatchet-2635",
+      "text": "The clean-pass test contradicts the no-heading rule\n\nThe verification checklist expects a clean pass when the Actionable comments heading remains above Additional comments. The verdict rules explicitly require that heading to be absent, so the described zero-finding body must retry rather than pass. A test written to the checklist would fail against an implementation that follows the verdict rules.",
+      "path": "docs/plans/active/cr-gate-v1-findings-layout.md",
+      "side": "head",
+      "line": 171
+    },
+    {
+      "id": "finding-048",
+      "case": "documenso-674",
+      "text": "Incorrect status code: Use a 500 status code for server errors instead of 404, which indicates \"Not Found\".",
+      "path": "apps/web/src/pages/api/v1/[...ts-rest].tsx",
+      "side": "head",
+      "line": 133
+    },
+    {
+      "id": "finding-049",
+      "case": "documenso-1141",
+      "text": "The added validation for number fields checks both the numeric nature of the value and adherence to a character limit specified in `fieldMeta`. This is a robust approach to ensure data integrity. However, consider adding a comment explaining why both numeric validation and character limit checks are necessary, as it might not be immediately obvious.",
+      "path": "packages/lib/server-only/field/sign-field-with-token.ts",
+      "side": "head",
+      "line": 97
+    },
+    {
+      "id": "finding-050",
+      "case": "civitas-core-903",
+      "text": "NamedApi removes its public three-argument constructor\n\nThe record now exposes only the five-argument constructor. Java consumers that construct NamedApi with slug, standard, and version can no longer compile against this API; already compiled consumers calling the old constructor fail with NoSuchMethodError when run against the new version.",
+      "path": "config-adapter/config-adapter-api/src/main/java/de/civitascore/configadapter/model/dataset/NamedApi.java",
+      "side": "head",
+      "line": 44
+    },
+    {
+      "id": "finding-051",
+      "case": "documenso-674",
+      "text": "The upload route does not authenticate the API token\n\nThe shared header schema only checks that Authorization is a string. Unlike the other document handlers, the upload handler never checks that the token exists or is unexpired before signing a private-bucket upload URL. Requests with invalid or expired credentials can therefore obtain upload URLs.",
+      "path": "apps/web/src/pages/api/v1/[...ts-rest].tsx",
+      "side": "head",
+      "line": 118
+    },
+    {
+      "id": "finding-052",
+      "case": "wayfare-998",
+      "text": "**A review bot comment from an earlier commit can pass the review gate.**\n\nWhen the current head commit has no review bot review, the gate falls back to the last review bot issue comment on the PR. That fallback does not check which commit the comment reviewed. If that older comment contains `Actionable comments posted (0)`, the new parser reads it as zero actionable comments. The gate then records a clean review for a commit review bot has not reviewed. The merge comment repeats this claim.\n\nThe fallback existed before this PR, but only for the colon form. Before this PR, the parenthesized form was unparseable and held the gate. This PR extends the stale path to that form.\n\nA verdict must apply to `head_sha`. If no review bot review exists for `head_sha`, the gate must keep waiting, as gate 6 already states for the absent case. A zero-count review for `head_sha` must remain accepted. Issue comments do not expose the commit they review in the inspected code, so choose how to bind them to `head_sha` before changing this branch.",
+      "path": ".github/scripts/auto-merge-gate.sh",
+      "side": "head",
+      "line": 293,
+      "end_line": 296
+    },
+    {
+      "id": "finding-053",
+      "case": "documenso-674",
+      "text": "Consider adding an error state UI to handle scenarios where token fetching fails.",
+      "path": "apps/web/src/components/forms/token.tsx",
+      "side": "head",
+      "line": 129
+    },
+    {
+      "id": "finding-054",
+      "case": "documenso-674",
+      "text": "The error handling in the catch blocks uses `BAD_REQUEST` for all types of errors, which might not be appropriate for server-side issues. Consider using `INTERNAL_SERVER_ERROR` for unexpected failures and ensure that actual errors are logged or sent to an error tracking service for better observability and debugging.",
+      "path": "packages/trpc/server/api-token-router/router.ts",
+      "side": "head",
+      "line": 78
+    },
+    {
+      "id": "finding-055",
+      "case": "documenso-1141",
+      "text": "TODO: Complete implementation of radio field options.\n\nWould you like me to help complete the implementation of the radio field options or open a GitHub issue to track this task?",
+      "path": "apps/web/src/app/(signing)/sign/[token]/radio-field.tsx",
+      "side": "head",
+      "line": 62
+    },
+    {
+      "id": "finding-056",
+      "case": "documenso-1141",
+      "text": "Advanced settings ignore valid partial field metadata\n\nThe shared schema allows metadata with only a subset of properties, such as a label without a format. When the field query returns such an object, the panel ignores it unless all six keys are present. The editor shows defaults or cached values instead, and saving can replace the stored label with the value shown in the editor.",
+      "path": "packages/ui/primitives/document-flow/field-item-advanced-settings.tsx",
+      "side": "head",
+      "line": 135
+    },
+    {
+      "id": "finding-057",
+      "case": "documenso-674",
+      "text": "The default upload content type is not a media type\n\nWhen a caller omits contentType, the request schema supplies `PDF`, and the handler forwards it as the S3 PUT ContentType. The default should be `application/pdf`; `PDF` is not a valid media type and does not identify the upload as a PDF to consumers of the object's content type.",
+      "path": "packages/trpc/api-contract/schema.ts",
+      "side": "head",
+      "line": 47
+    },
+    {
+      "id": "finding-058",
+      "case": "documenso-674",
+      "text": "Potential bug: Ensure that `documentId` is a valid number before proceeding with database operations to avoid unexpected behavior.\n\n\n\nAlso applies to: 93-93, 153-153",
+      "path": "apps/web/src/pages/api/v1/[...ts-rest].tsx",
+      "side": "head",
+      "line": 60
+    },
+    {
+      "id": "finding-059",
+      "case": "documenso-1141",
+      "text": "Enhance user experience by providing feedback or disabling the 'Save' button when no option is selected.",
+      "path": "apps/web/src/app/(signing)/sign/[token]/radio-field.tsx",
+      "side": "head",
+      "line": 222
+    },
+    {
+      "id": "finding-060",
+      "case": "documenso-674",
+      "text": "Consider the cascading behavior for the `user` relation in the `ApiToken` model. The default is `Restrict`, which may or may not be the desired behavior when a `User` is deleted.\n\n\n\n\n\n---\n\nFor consistency with other models, consider adding `onDelete: Cascade` to the `user` relation in the `ApiToken` model, unless there is a specific reason to retain tokens after a user is deleted.",
+      "path": "packages/prisma/schema.prisma",
+      "side": "head",
+      "line": 79
+    },
+    {
+      "id": "finding-061",
+      "case": "smatchet-2635",
+      "text": "**Use the mounted layer path for index regeneration.** From the repository root, `agents/scripts/core/test-plan-index.sh` does not exist; `.gitmodules:1-4` mounts the scripts under `agent-layer/`. Use `bash agent-layer/agents/scripts/core/test-plan-index.sh --fix` so the archive step can regenerate the index.",
+      "path": "docs/plans/active/cr-gate-v1-findings-layout.md",
+      "side": "head",
+      "line": 227
+    },
+    {
+      "id": "finding-062",
+      "case": "documenso-674",
+      "text": "The constants `ONE_MONTH` and `ONE_YEAR` are based on a simplified model of time, assuming every month has 30 days and every year has 365 days. This may lead to inaccuracies over long periods, especially for functionality sensitive to the exact number of days in a month or leap years. Consider using more precise calculations or document these assumptions to avoid potential confusion.",
+      "path": "packages/lib/constants/time.ts",
+      "side": "head",
+      "line": 7
+    },
+    {
+      "id": "finding-063",
+      "case": "wayfare-998",
+      "text": "An older parenthesized verdict can clear the gate for a new commit\n\nWhen a new PR head has no matching formal review, the gate uses the latest review bot issue comment without checking which commit it reviewed. If that comment is a parenthesized zero verdict for the previous head, this change turns what was previously an unparseable hold into a clean result. The new head can proceed to merge handoff before review bot reviews it.",
+      "path": ".github/scripts/auto-merge-gate.sh",
+      "side": "head",
+      "line": 293
+    },
+    {
+      "id": "finding-064",
+      "case": "smatchet-2635",
+      "text": "**Reject unsupported markers even when a v1 marker is present.**\n\nAt `.github/actions/cr-finding-gate/action.yml:1153`, a body containing both the v1 marker and `` selects `true`. The later mixed-layout guard accepts that body. With the fixture's resolved thread, Line 1305 then posts success instead of the required retry. Check unsupported markers independently before accepting v1. Preserve the ordinary v1-only resolved pass.",
+      "path": ".github/actions/cr-finding-gate/action.yml",
+      "side": "head",
+      "line": 1154
+    }
+  ]
+}

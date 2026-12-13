@@ -1,0 +1,102 @@
+{
+  "date": "2026-12-13",
+  "engine_commit": "2713bd1",
+  "versions": {
+    "engine": "12",
+    "index": "5"
+  },
+  "model": {
+    "name": "openai/gpt-6.2-sol",
+    "endpoint_sha256": "bcd82df2dc629df1186488b9dab791753623a749fc384c17d1f5e30fdc7e3324"
+  },
+  "settings": {
+    "context_budget": 48000,
+    "temperature": 0,
+    "completion_limit": 2000,
+    "history": null,
+    "security": true,
+    "external_scanners": false,
+    "scanner_status": []
+  },
+  "dataset": {
+    "source": "benchmarks/fixtures (five pinned public changes with archived CodeRabbit reviews)",
+    "reference_issues": 63,
+    "note": "CodeRabbit's 69-issue GPT-6.3 Astra evaluation is internal; no PR list or dataset is published. This run uses the five public changes with archived CodeRabbit comments and the frozen 63-issue adjudication."
+  },
+  "cases": [
+    {
+      "id": "civitas-core-903",
+      "split": "development",
+      "ai": "partial",
+      "security": "completed",
+      "findings": 2,
+      "input_tokens": 163631,
+      "output_tokens": 6286,
+      "cost_usd": 1.5605,
+      "elapsed_ms": 118723,
+      "error": "Context incomplete: Repeated lookup: NamedApi. Repeated lookup: GeoServerSagaHandler. Missing evidence (model): The workspace snapshot and restore code in GeoServerSagaHandler is needed to determine whether a failed update restores the existing WMS title and abstract. Repeated lookup: resolveServiceAbstract. Missing evidence (model): The full GeoServerSagaHandler source is needed to determine whether the new helper calls resolve and whether WMS metadata is read from the OWS entry. Repeated lookup: config-adapter/config-adapter-geoserver/src/main/java/de/civitascore/configadapter/geoserver/GeoServerSagaHandler.java. Missing evidence (model): The saga NamedApi payload declaration is missing, so the new five-argument constructor call cannot be checked for compilation."
+    },
+    {
+      "id": "documenso-1141",
+      "split": "development",
+      "ai": "partial",
+      "security": "completed",
+      "findings": 12,
+      "input_tokens": 650960,
+      "output_tokens": 24720,
+      "cost_usd": 6.1965,
+      "elapsed_ms": 397823,
+      "error": "Context incomplete: Repeated lookup: signFieldWithToken. Missing evidence (model): The server implementation of signFieldWithToken is needed to determine whether empty checkbox values and nonnumeric number values are rejected or persisted. Requested source @documenso/lib/types/field-field-meta was not found in the pinned source. Repeated lookup: getField. Repeated lookup: packages/ui/primitives/document-flow/add-fields.tsx. Missing evidence (model): The initialization and submission mappings in add-fields.tsx are missing, so it is unclear whether fields without metadata are normalized before the now-require Repeated lookup: AddTemplateFieldsFormPartial. Missing evidence (model): The template field save handler is missing, so it is not possible to determine whether omitted metadata is preserved or cleared in storage. Requested source @documenso/ui/components/field/field was not found in the pinned source. The AI provider ended the request before returning a complete review."
+    },
+    {
+      "id": "documenso-674",
+      "split": "development",
+      "ai": "partial",
+      "security": "completed",
+      "findings": 7,
+      "input_tokens": 259688,
+      "output_tokens": 10684,
+      "cost_usd": 2.5049,
+      "elapsed_ms": 159174,
+      "error": "Context incomplete: A follow-up call did not finish. Repeated lookup: deleteUser. Missing evidence (model): The deleteUser implementation is needed to determine whether the existing deletion flow removes API tokens before deleting the user. Requested source @documenso/trpc/server/public-api/ts-rest was not found in the pinned source. The AI provider ended the request before returning a complete review."
+    },
+    {
+      "id": "smatchet-2635",
+      "split": "development",
+      "ai": "completed",
+      "security": "completed",
+      "findings": 2,
+      "input_tokens": 113306,
+      "output_tokens": 6154,
+      "cost_usd": 1.1526,
+      "elapsed_ms": 96043,
+      "error": null
+    },
+    {
+      "id": "wayfare-998",
+      "split": "held-out",
+      "ai": "completed",
+      "security": "completed",
+      "findings": 2,
+      "input_tokens": 24704,
+      "output_tokens": 918,
+      "cost_usd": 0.2344,
+      "elapsed_ms": 23629,
+      "error": null
+    }
+  ],
+  "totals": {
+    "findings": 25,
+    "input_tokens": 1212289,
+    "output_tokens": 48762,
+    "cost_usd": 11.6489,
+    "elapsed_ms": 795392
+  },
+  "caveats": [
+    "Three of five AI runs are partial: a follow-up request ended before a complete review, so recall is a lower bound.",
+    "Adjudication was performed inline by one assistant against pinned snapshots, not source-blind and not by four independent reviewers.",
+    "CodeRabbit's comments are the historical archived reviews, not reruns with the same model or settings.",
+    "The engine and budget differ from the v3 pilot (index 5, 48k budget); the model is a hosted frontier model rather than Qwen2.5-Coder 3B.",
+    "No external scanner binaries were installed; only the built-in credential and transport rules ran."
+  ]
+}
