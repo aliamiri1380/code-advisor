@@ -26,7 +26,7 @@ final class ExternalScanTest extends TestCase
         foreach ($this->scripts as $script) {
             @unlink($script);
         }
-        foreach (['CODEADVISOR_GITLEAKS_BIN', 'CODEADVISOR_SEMGREP_BIN', 'CODEADVISOR_OSV_BIN'] as $variable) {
+        foreach (['CODEADVISOR_GITLEAKS_BIN', 'CODEADVISOR_SEMGREP_BIN', 'CODEADVISOR_OSV_BIN', 'CODEADVISOR_TRIVY_BIN'] as $variable) {
             putenv($variable);
         }
         foreach ($this->repositories as $repository) {
@@ -119,6 +119,64 @@ PHP);
         self::assertSame('completed', $result['context']['scanner_status']['gitleaks']['status']);
         self::assertCount(1, $result['findings']);
         self::assertSame('gitlab-token', $result['findings'][0]['rule']);
+    }
+
+    public function test_semgrep_default_uses_a_registry_config_with_metrics_off(): void
+    {
+        $script = $this->script('semgrep-default', <<<'PHP'
+<?php
+$config = $metrics = null;
+foreach ($argv as $index => $argument) {
+    if ($argument === '--config') {
+        $config = $argv[$index + 1] ?? null;
+    }
+    if ($argument === '--metrics') {
+        $metrics = $argv[$index + 1] ?? null;
+    }
+}
+$valid = $config === 'p/default' && $metrics === 'off';
+echo json_encode(['results' => $valid ? [[
+    'check_id' => 'default-rule', 'path' => 'Checkout.php', 'start' => ['line' => 2],
+    'extra' => ['message' => 'Default rule matched.', 'severity' => 'WARNING', 'lines' => 'return 0;'],
+]] : [], 'errors' => $valid ? [] : [['message' => 'unexpected config '.$config.' metrics '.$metrics]]], JSON_THROW_ON_ERROR);
+PHP);
+        putenv('CODEADVISOR_SEMGREP_BIN='.$script);
+        $git = new GitRepository($this->repository);
+        $base = $git->commit('main');
+        $head = $git->commit('HEAD');
+
+        $result = (new ExternalScan())->run($git, $base, $head, $git->changedPaths($base, $head), ['semgrep'],
+            hrtime(true) + 30_000_000_000, $git->inventory($head)['files']);
+
+        self::assertSame('completed', $result['status']['semgrep']['status']);
+        self::assertSame('semgrep:default-rule', $result['findings'][0]['rule']);
+    }
+
+    public function test_trivy_uses_an_explicit_database_repository(): void
+    {
+        $script = $this->script('trivy', <<<'PHP'
+<?php
+$repository = null;
+foreach ($argv as $index => $argument) {
+    if ($argument === '--db-repository') {
+        $repository = $argv[$index + 1] ?? null;
+    }
+}
+if ($repository !== 'ghcr.io/aquasecurity/trivy-db') {
+    fwrite(STDERR, 'missing database repository');
+    exit(1);
+}
+echo json_encode(['Results' => []], JSON_THROW_ON_ERROR);
+PHP);
+        putenv('CODEADVISOR_TRIVY_BIN='.$script);
+        $git = new GitRepository($this->repository);
+        $base = $git->commit('main');
+        $head = $git->commit('HEAD');
+
+        $result = (new ExternalScan())->run($git, $base, $head, $git->changedPaths($base, $head), ['trivy'],
+            hrtime(true) + 30_000_000_000, $git->inventory($head)['files']);
+
+        self::assertSame('completed', $result['status']['trivy']['status']);
     }
 
     public function test_semgrep_uses_an_unchanged_repository_config(): void

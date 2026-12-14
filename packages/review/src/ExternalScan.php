@@ -264,7 +264,8 @@ final class ExternalScan
             'semgrep' => [$binary, 'scan', '--json', '--quiet', '--metrics', 'off', '--disable-version-check',
                 '--config', $this->semgrepConfig($directory), $directory],
             'osv' => [$binary, 'scan', '--format', 'json', '--recursive', $directory],
-            'trivy' => [$binary, 'fs', '--format', 'json', '--quiet', '--scanners', 'vuln,misconfig,secret', $directory],
+            'trivy' => [$binary, 'fs', '--format', 'json', '--quiet', '--scanners', 'vuln,misconfig,secret',
+                '--db-repository', $this->trivyDatabase(), $directory],
             'checkov' => [$binary, '-d', $directory, '-o', 'json', '--quiet', '--compact'],
         };
         try {
@@ -345,6 +346,13 @@ final class ExternalScan
         return $environment;
     }
 
+    private function trivyDatabase(): string
+    {
+        $configured = getenv('CODEADVISOR_TRIVY_DB_REPOSITORY');
+
+        return is_string($configured) && $configured !== '' ? $configured : 'ghcr.io/aquasecurity/trivy-db';
+    }
+
     private function semgrepConfig(string $directory): string    {
         $configured = getenv('CODEADVISOR_SEMGREP_CONFIG');
         if (is_string($configured) && $configured !== '') {
@@ -356,7 +364,7 @@ final class ExternalScan
             }
         }
 
-        return 'auto';
+        return 'p/default';
     }
 
     /** @return array{findings: array, error: ?string} */
