@@ -261,8 +261,7 @@ final class ExternalScan
                 return [$binary, 'detect', '--no-git', '--source', $directory, '--report-format', 'json',
                     '--report-path', $report, '--exit-code', '0', '--redact'];
             })(),
-            'semgrep' => [$binary, 'scan', '--json', '--quiet', '--metrics', 'off', '--disable-version-check',
-                '--config', $this->semgrepConfig($directory), $directory],
+            'semgrep' => $this->semgrepCommand($binary, $directory),
             'osv' => [$binary, 'scan', '--format', 'json', '--recursive', $directory],
             'trivy' => [$binary, 'fs', '--format', 'json', '--quiet', '--scanners', 'vuln,misconfig,secret',
                 '--db-repository', $this->trivyDatabase(), $directory],
@@ -344,6 +343,19 @@ final class ExternalScan
         }
 
         return $environment;
+    }
+
+    private function semgrepCommand(string $binary, string $directory): array
+    {
+        $config = $this->semgrepConfig($directory);
+        $command = [$binary, 'scan', '--json', '--quiet', '--disable-version-check'];
+        // Semgrep's automatic config needs metrics to select rules; other configs do not.
+        if ($config !== 'auto') {
+            array_push($command, '--metrics', 'off');
+        }
+        array_push($command, '--config', $config, $directory);
+
+        return $command;
     }
 
     private function trivyDatabase(): string

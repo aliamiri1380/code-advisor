@@ -26,7 +26,8 @@ final class ExternalScanTest extends TestCase
         foreach ($this->scripts as $script) {
             @unlink($script);
         }
-        foreach (['CODEADVISOR_GITLEAKS_BIN', 'CODEADVISOR_SEMGREP_BIN', 'CODEADVISOR_OSV_BIN', 'CODEADVISOR_TRIVY_BIN'] as $variable) {
+        foreach (['CODEADVISOR_GITLEAKS_BIN', 'CODEADVISOR_SEMGREP_BIN', 'CODEADVISOR_OSV_BIN', 'CODEADVISOR_TRIVY_BIN',
+            'CODEADVISOR_SEMGREP_CONFIG', 'CODEADVISOR_TRIVY_DB_REPOSITORY'] as $variable) {
             putenv($variable);
         }
         foreach ($this->repositories as $repository) {
@@ -150,6 +151,39 @@ PHP);
 
         self::assertSame('completed', $result['status']['semgrep']['status']);
         self::assertSame('semgrep:default-rule', $result['findings'][0]['rule']);
+    }
+
+    public function test_semgrep_auto_config_does_not_disable_metrics(): void
+    {
+        $script = $this->script('semgrep-auto', <<<'PHP'
+<?php
+$config = null;
+$metrics = false;
+foreach ($argv as $index => $argument) {
+    if ($argument === '--config') {
+        $config = $argv[$index + 1] ?? null;
+    }
+    if ($argument === '--metrics') {
+        $metrics = true;
+    }
+}
+$valid = $config === 'auto' && ! $metrics;
+echo json_encode(['results' => $valid ? [[
+    'check_id' => 'auto-rule', 'path' => 'Checkout.php', 'start' => ['line' => 2],
+    'extra' => ['message' => 'Automatic rule matched.', 'severity' => 'WARNING', 'lines' => 'return 0;'],
+]] : [], 'errors' => $valid ? [] : [['message' => 'auto config with metrics flag']]], JSON_THROW_ON_ERROR);
+PHP);
+        putenv('CODEADVISOR_SEMGREP_BIN='.$script);
+        putenv('CODEADVISOR_SEMGREP_CONFIG=auto');
+        $git = new GitRepository($this->repository);
+        $base = $git->commit('main');
+        $head = $git->commit('HEAD');
+
+        $result = (new ExternalScan())->run($git, $base, $head, $git->changedPaths($base, $head), ['semgrep'],
+            hrtime(true) + 30_000_000_000, $git->inventory($head)['files']);
+
+        self::assertSame('completed', $result['status']['semgrep']['status']);
+        self::assertSame('semgrep:auto-rule', $result['findings'][0]['rule']);
     }
 
     public function test_trivy_uses_an_explicit_database_repository(): void
