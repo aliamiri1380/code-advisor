@@ -21,6 +21,7 @@ jobs:
             cd /home/CodeAdvisor
             git init
             git remote set-url origin "https://github.com/${{ github.repository }}.git" 2>/dev/null || git remote add origin "https://github.com/${{ github.repository }}.git"
-            git pull --ff-only origin main
+            git fetch origin main
+            git reset --hard origin/main
             cd /home
             docker compose up codeadvisor-app codeadvisor-worker codeadvisor-scheduler --force-recreate
