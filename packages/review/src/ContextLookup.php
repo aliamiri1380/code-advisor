@@ -28,7 +28,7 @@ final class ContextLookup
         if (! in_array($snapshot, ['base', 'head'], true)
             || ($path === null && $symbol === null) || ($path !== null && (! is_string($path) || ! ContextBuilder::usablePath($path)))
             || ($importer !== null && ($path === null || ! is_string($importer) || ! ContextBuilder::usablePath($importer)))
-            || ($symbol !== null && (! is_string($symbol) || ! preg_match('/\A[A-Za-z_$][A-Za-z0-9_$.:\\\\]{0,127}\z/', $symbol)))
+            || ($symbol !== null && (! is_string($symbol) || ! preg_match('/\A[A-Za-z_$][A-Za-z0-9_$.:\\\\-]{0,127}\z/', $symbol)))
             || ($start !== null && (! is_int($start) || $start < 1 || $path === null || $symbol !== null))
             || ($end !== null && (! is_int($end) || $start === null || $end < $start))) {
             $failure = 'was not a valid lookup';
@@ -56,7 +56,33 @@ final class ContextLookup
         unset($context['unavailable_context']);
         $next = $this->compact($context, self::notes($context, $notes));
         $available = $this->limit - ContextBuilder::bytes($next);
+        $bySymbol = $symbol !== null && $path === null;
         $paths = $path !== null ? [$path] : $this->git->referencePaths($commit, [$symbol]);
+        if ($bySymbol) {
+            if ($paths === []) {
+                // A file-ish request such as a locale or rule name may not repeat its own name in
+                // the text. Match the reviewed tree's paths as a last resort.
+                foreach ($files as $candidate => $_) {
+                    if (str_contains(basename((string) $candidate), (string) $symbol)) {
+                        $paths[] = (string) $candidate;
+                        if (count($paths) >= 8) {
+                            break;
+                        }
+                    }
+                }
+                if ($paths !== []) {
+                    $symbol = null;
+                }
+            } elseif ($snapshot === 'head') {
+                // Declarations are the useful answer to a symbol request. Search them before callers so a
+                // common name cannot exhaust the read limit in files that only reference it.
+                $declared = $this->index->definitionPaths((string) $symbol);
+                if ($declared !== []) {
+                    $paths = [...$declared, ...array_values(array_diff($paths, $declared))];
+                }
+            }
+        }
+        $maxReads = $bySymbol ? 32 : 8;
         $fallback = null;
         $reads = 0;
         foreach ($paths as $candidate) {
@@ -64,7 +90,7 @@ final class ContextLookup
             if (! $file || $file['bytes'] > ReviewEngine::MAX_AI_FILE_BYTES) {
                 continue;
             }
-            if (++$reads > 8) {
+            if (++$reads > $maxReads) {
                 break;
             }
             $text = $this->git->blob($commit, $candidate);

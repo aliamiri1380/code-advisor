@@ -73,10 +73,12 @@ final class SecurityScan
         $toolProblem = false;
         $problems = [];
         foreach ($result['context']['scanner_status'] ?? [] as $name => $status) {
-            if (! in_array($status['status'], ['completed', 'skipped'], true)) {
+            // Optional external tools are not a review failure when their binary is absent. The
+            // per-tool status still reports that the scanner did not run.
+            if (! in_array($status['status'], ['completed', 'skipped', 'unavailable'], true)) {
                 $toolProblem = true;
             }
-            if (($status['error'] ?? null) !== null) {
+            if (($status['error'] ?? null) !== null && $status['status'] !== 'unavailable') {
                 $problems[] = str_contains($status['error'], $name) ? $status['error'] : $name.': '.$status['error'];
             }
         }

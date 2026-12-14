@@ -75,6 +75,24 @@ final class ReviewEngineTest extends TestCase
         self::assertSame('gitlab-token', $result['findings'][0]['rule']);
     }
 
+    public function test_missing_external_scanner_is_reported_without_failing_the_review(): void
+    {
+        $previous = getenv('CODEADVISOR_GITLEAKS_BIN');
+        putenv('CODEADVISOR_GITLEAKS_BIN=/nonexistent/codeadvisor-gitleaks');
+        try {
+            $result = (new ReviewEngine())->review(new GitRepository($this->repository), 'main', ai: false, security: true,
+                scanners: ['credentials', 'gitleaks']);
+        } finally {
+            $previous === false ? putenv('CODEADVISOR_GITLEAKS_BIN') : putenv('CODEADVISOR_GITLEAKS_BIN='.$previous);
+        }
+
+        self::assertSame('unavailable', $result['context']['scanner_status']['gitleaks']['status']);
+        self::assertStringContainsString('not installed', $result['context']['scanner_status']['gitleaks']['error']);
+        self::assertSame('completed', $result['stages']['security']);
+        self::assertArrayNotHasKey('security', $result['errors']);
+        self::assertSame(['example.env'], array_column($result['findings'], 'path'));
+    }
+
     public function test_full_security_scan_checks_large_text_files_and_resumes_at_later_paths(): void
     {
         $git = new GitRepository($this->repository);
@@ -660,6 +678,93 @@ final class ReviewEngineTest extends TestCase
         self::assertSame(3, $result['context']['context_followups']);
         self::assertSame(0, $result['context']['context_pending']);
         self::assertSame(50, $result['usage']['input_tokens']);
+    }
+
+    public function test_symbol_lookup_prefers_a_definition_over_many_callers(): void
+    {
+        $repository = sys_get_temp_dir().'/codeadvisor-fixture-'.bin2hex(random_bytes(8));
+        mkdir($repository, 0700);
+        try {
+            GitFixture::git($repository, 'init', '-q', '-b', 'main');
+            file_put_contents($repository.'/receipt.php', "<?php\necho 1;\n");
+            for ($number = 1; $number <= 12; $number++) {
+                file_put_contents(sprintf('%s/a%02d-caller.ts', $repository, $number),
+                    "import { initSentryClient } from './monitoring';\ninitSentryClient();\n");
+            }
+            mkdir($repository.'/zzz');
+            file_put_contents($repository.'/zzz/monitoring.ts', "export function initSentryClient() {\n    return null;\n}\n");
+            GitFixture::git($repository, 'add', '.');
+            GitFixture::git($repository, 'commit', '-qm', 'Add monitoring callers');
+            GitFixture::git($repository, 'checkout', '-qb', 'change');
+            file_put_contents($repository.'/receipt.php', "<?php\necho 2;\n");
+            GitFixture::git($repository, 'commit', '-qam', 'Change the receipt');
+            $reviewer = new class implements AiReviewer
+            {
+                public array $inputs = [];
+
+                public function review(array $context): array
+                {
+                    $this->inputs[] = $context;
+                    if (count($this->inputs) === 1) {
+                        return ['summary' => 'Need the monitoring client.', 'findings' => [],
+                            'context_request' => ['symbol' => 'initSentryClient']];
+                    }
+                    TestCase::assertSame('zzz/monitoring.ts', $context['references'][0]['path'] ?? null,
+                        json_encode(array_column($context['references'] ?? [], 'path'), JSON_THROW_ON_ERROR));
+
+                    return ['summary' => 'Checked the monitoring client.', 'findings' => []];
+                }
+            };
+
+            $result = (new ReviewEngine($reviewer))->review(new GitRepository($repository), 'main');
+
+            self::assertSame('completed', $result['stages']['ai']);
+            self::assertSame(0, $result['context']['context_pending']);
+            self::assertArrayNotHasKey('ai', $result['errors']);
+        } finally {
+            GitFixture::remove($repository);
+        }
+    }
+
+    public function test_symbol_lookup_can_resolve_a_file_named_like_the_request(): void
+    {
+        $repository = sys_get_temp_dir().'/codeadvisor-fixture-'.bin2hex(random_bytes(8));
+        mkdir($repository, 0700);
+        try {
+            GitFixture::git($repository, 'init', '-q', '-b', 'main');
+            file_put_contents($repository.'/receipt.php', "<?php\necho 1;\n");
+            mkdir($repository.'/shared-libs');
+            file_put_contents($repository.'/shared-libs/persian-digits.ts', "export const PERSIAN = /[۰-۹]/;\n");
+            GitFixture::git($repository, 'add', '.');
+            GitFixture::git($repository, 'commit', '-qm', 'Add the Persian digit pattern');
+            GitFixture::git($repository, 'checkout', '-qb', 'change');
+            file_put_contents($repository.'/receipt.php', "<?php\necho 2;\n");
+            GitFixture::git($repository, 'commit', '-qam', 'Change the receipt');
+            $reviewer = new class implements AiReviewer
+            {
+                public array $inputs = [];
+
+                public function review(array $context): array
+                {
+                    $this->inputs[] = $context;
+                    if (count($this->inputs) === 1) {
+                        return ['summary' => 'Need the Persian digit pattern.', 'findings' => [],
+                            'context_request' => ['symbol' => 'persian-digits']];
+                    }
+                    TestCase::assertSame('shared-libs/persian-digits.ts', $context['references'][0]['path'] ?? null);
+                    TestCase::assertStringContainsString('PERSIAN', $context['references'][0]['text'] ?? '');
+
+                    return ['summary' => 'Checked the Persian digit pattern.', 'findings' => []];
+                }
+            };
+
+            $result = (new ReviewEngine($reviewer))->review(new GitRepository($repository), 'main');
+
+            self::assertSame('completed', $result['stages']['ai']);
+            self::assertArrayNotHasKey('ai', $result['errors']);
+        } finally {
+            GitFixture::remove($repository);
+        }
     }
 
     public function test_baseline_source_supports_comparison_but_cannot_be_cited_as_head(): void

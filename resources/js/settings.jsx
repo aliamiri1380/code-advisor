@@ -36,11 +36,11 @@ const usage = {
 const scannerOptions = [
     { value: 'credentials', label: 'Credentials', description: 'Built-in exposed secret and credential checks' },
     { value: 'transport', label: 'Transport security', description: 'Built-in TLS and insecure transport checks' },
-    { value: 'gitleaks', label: 'Gitleaks', description: 'External secret scanning' },
-    { value: 'semgrep', label: 'Semgrep', description: 'External static analysis (SAST)' },
-    { value: 'osv', label: 'OSV-Scanner', description: 'External dependency vulnerabilities' },
-    { value: 'trivy', label: 'Trivy', description: 'External container and IaC scanning' },
-    { value: 'checkov', label: 'Checkov', description: 'External infrastructure-as-code checks' },
+    { value: 'gitleaks', label: 'Gitleaks', description: 'External secret scanning · requires the gitleaks binary' },
+    { value: 'semgrep', label: 'Semgrep', description: 'External static analysis (SAST) · requires the semgrep binary' },
+    { value: 'osv', label: 'OSV-Scanner', description: 'External dependency vulnerabilities · requires the osv-scanner binary' },
+    { value: 'trivy', label: 'Trivy', description: 'External container and IaC scanning · requires the trivy binary' },
+    { value: 'checkov', label: 'Checkov', description: 'External infrastructure-as-code checks · requires the checkov binary' },
 ];
 
 const groups = {

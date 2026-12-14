@@ -70,7 +70,7 @@ final class ExternalScan
                 }
                 if ($binary === null) {
                     $status[$tool] = ['status' => 'unavailable', 'findings' => 0, 'scanned' => 0,
-                        'error' => self::BINARIES[$tool].' is not installed or not on PATH.'];
+                        'error' => self::BINARIES[$tool].' is not installed on the review host. Install it or disable this scanner.'];
                     continue;
                 }
                 $seconds = min(self::MAX_SECONDS, (int) (($scanDeadline - hrtime(true)) / 1_000_000_000),
@@ -234,8 +234,9 @@ final class ExternalScan
     {
         $name = self::BINARIES[$tool];
         $configured = getenv('CODEADVISOR_'.strtoupper(str_replace('-', '_', $tool)).'_BIN');
-        if (is_string($configured) && $configured !== '' && is_executable($configured)) {
-            return $configured;
+        if (is_string($configured) && $configured !== '') {
+            // An explicit path is authoritative: do not silently fall back to a different binary.
+            return is_executable($configured) ? $configured : null;
         }
         foreach (explode(PATH_SEPARATOR, (string) getenv('PATH')) as $directory) {
             $candidate = rtrim($directory, '/').'/'.$name;

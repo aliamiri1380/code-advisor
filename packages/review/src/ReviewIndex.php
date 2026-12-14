@@ -69,6 +69,19 @@ final class ReviewIndex
         }
     }
 
+    /** Paths whose indexed declarations include the symbol. */
+    public function definitionPaths(string $symbol): array
+    {
+        $paths = [];
+        foreach ($this->head['files'] as $path => $file) {
+            if (in_array($symbol, $this->artifacts[$file['blob']]['declarations'] ?? [], true)) {
+                $paths[] = (string) $path;
+            }
+        }
+
+        return $paths;
+    }
+
     public function stats(): array
     {
         $indexed = 0;
