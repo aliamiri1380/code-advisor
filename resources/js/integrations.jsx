@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
 import { Button } from '@heroui/react';
-import { Check, Copy, GitBranch, GitPullRequest, Terminal } from 'lucide-preact';
+import { Check, Copy, GitBranch, GitPullRequest, LayoutGrid, Terminal } from 'lucide-preact';
 import { api, useResource } from './api';
 import { Dialog, Loading, Notice, Panel, Status, TextInput } from './ui';
 
@@ -157,6 +157,24 @@ function CliTokens({ path, allowed }) {
     </div>;
 }
 
+function FeatureAvailability({ policy, settingsUrl }) {
+    const features = [
+        { name: 'Dashboard', description: 'Review history, findings, and issue tracking', icon: LayoutGrid, on: policy.dashboard },
+        { name: 'GitLab comments', description: 'Findings, summaries, and discussions on merge requests', icon: GitPullRequest, on: policy.gitlab },
+        { name: 'Managed CLI', description: 'Bind a local clone and sync reviewed results', icon: Terminal, on: policy.cli_allowed && policy.cli },
+    ];
+    return <Panel title="Where reviews can be used" description="These destinations share one policy and one set of findings."
+        action={<a className="inline-link" href={settingsUrl}>Review settings</a>}>
+        <ul className="feature-list">
+            {features.map(({ name, description, icon: Icon, on }) => <li key={name}>
+                <span className="icon-tile"><Icon size={16} aria-hidden="true" /></span>
+                <span className="row-name"><strong>{name}</strong><small>{description}</small></span>
+                <Status value={on ? 'connected' : 'disconnected'}>{on ? 'On' : 'Off'}</Status>
+            </li>)}
+        </ul>
+    </Panel>;
+}
+
 export function Integrations({ path, current, binding, admin, canReview, policy, onSaved, section, settingsUrl }) {
     useEffect(() => {
         if (section !== 'cli') return;
@@ -166,6 +184,7 @@ export function Integrations({ path, current, binding, admin, canReview, policy,
     }, [section]);
 
     return <>
+        <FeatureAvailability policy={policy} settingsUrl={settingsUrl} />
         <GitLabPanel key={path} path={path} binding={binding} admin={admin} policy={policy} onSaved={onSaved} settingsUrl={settingsUrl} />
         <Panel title="Server-side Git clone" description="Use a checkout visible to the CodeAdvisor server and queue worker.">
             <div className="integration-status"><span className="icon-tile"><GitBranch size={18} aria-hidden="true" /></span>

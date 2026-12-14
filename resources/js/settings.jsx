@@ -1,8 +1,47 @@
 import { useState } from 'preact/hooks';
-import { Button, Checkbox, TextArea } from '@heroui/react';
-import { LockKeyhole, Save } from 'lucide-preact';
+import { Button, Checkbox, TextArea, ToggleButton, ToggleButtonGroup } from '@heroui/react';
+import { GitPullRequest, LayoutGrid, LockKeyhole, Save, Terminal } from 'lucide-preact';
 import { api, useResource } from './api';
-import { Collapsible, Loading, Notice, Panel, SelectField, Status, TextInput } from './ui';
+import { Collapsible, Loading, MultiSelectField, Notice, Panel, SelectField, Status, TextInput } from './ui';
+
+const destinations = {
+    dashboard: ['Dashboard', LayoutGrid],
+    cli: ['CLI', Terminal],
+    gitlab: ['GitLab', GitPullRequest],
+};
+
+const usage = {
+    automatic_ai: ['dashboard', 'cli', 'gitlab'],
+    automatic_security: ['dashboard', 'cli', 'gitlab'],
+    every_mr: ['gitlab'],
+    target_branches: ['gitlab'],
+    mr_labels: ['gitlab'],
+    review_depth: ['dashboard', 'cli', 'gitlab'],
+    frequency_minutes: ['gitlab'],
+    cli_allowed: ['cli'],
+    dashboard: ['dashboard'],
+    gitlab: ['gitlab'],
+    cli: ['cli'],
+    gitlab_ai: ['gitlab'],
+    gitlab_security: ['gitlab'],
+    gitlab_inline: ['gitlab'],
+    gitlab_summary: ['gitlab'],
+    ai_profile: ['dashboard', 'cli', 'gitlab'],
+    allowed_profiles: ['dashboard', 'cli', 'gitlab'],
+    review_rules: ['dashboard', 'cli', 'gitlab'],
+    include_history: ['dashboard', 'cli', 'gitlab'],
+    scanners: ['dashboard', 'cli', 'gitlab'],
+};
+
+const scannerOptions = [
+    { value: 'credentials', label: 'Credentials', description: 'Built-in exposed secret and credential checks' },
+    { value: 'transport', label: 'Transport security', description: 'Built-in TLS and insecure transport checks' },
+    { value: 'gitleaks', label: 'Gitleaks', description: 'External secret scanning' },
+    { value: 'semgrep', label: 'Semgrep', description: 'External static analysis (SAST)' },
+    { value: 'osv', label: 'OSV-Scanner', description: 'External dependency vulnerabilities' },
+    { value: 'trivy', label: 'Trivy', description: 'External container and IaC scanning' },
+    { value: 'checkov', label: 'Checkov', description: 'External infrastructure-as-code checks' },
+];
 
 const groups = {
     Execution: {
@@ -10,7 +49,7 @@ const groups = {
         target_branches: 'Selected target branches', mr_labels: 'Selected MR labels', review_depth: 'Review depth',
         frequency_minutes: 'Minimum interval in minutes', cli_allowed: 'Allow managed CLI reviews',
     },
-    Destinations: { dashboard: 'Dashboard', gitlab: 'GitLab', cli: 'CLI' },
+    Destinations: { dashboard: 'Dashboard', gitlab: 'GitLab', cli: 'CLI sync' },
     'GitLab comments': { gitlab_ai: 'AI findings', gitlab_security: 'Security findings', gitlab_inline: 'Inline discussions', gitlab_summary: 'Summary comments' },
     'Review and model': {
         ai_profile: 'AI profile', allowed_profiles: 'Allowed profiles', review_rules: 'Review conventions',
@@ -19,7 +58,6 @@ const groups = {
 };
 
 const lists = ['target_branches', 'mr_labels', 'allowed_profiles', 'scanners'];
-const strings = ['review_rules', 'frequency_minutes', ...lists];
 const descriptions = {
     Execution: 'Choose when automatic reviews run and whether clones can bind to the workspace.',
     Destinations: 'Control where results are delivered. Each destination is independent.',
@@ -37,6 +75,89 @@ function effectiveLabel(value) {
     if (Array.isArray(value)) return value.join(', ') || 'None';
     if (typeof value === 'boolean') return value ? 'On' : 'Off';
     return String(value ?? '') || 'None';
+}
+
+function UsageBadges({ fields = [] }) {
+    if (!fields.length) return null;
+    return <span className="usage-badges" aria-label={`Applies to ${fields.map((id) => destinations[id][0]).join(', ')}`}>
+        {fields.map((id) => {
+            const [name, Icon] = destinations[id];
+            return <span className={`usage-badge ${id}`} key={id} title={name}><Icon size={12} aria-hidden="true" />{name}</span>;
+        })}
+    </span>;
+}
+
+const booleanFields = ['automatic_ai', 'automatic_security', 'every_mr', 'cli_allowed', 'dashboard', 'gitlab', 'cli', 'gitlab_ai', 'gitlab_security', 'gitlab_inline', 'gitlab_summary', 'include_history'];
+const choiceFields = ['review_depth', 'ai_profile'];
+
+function PolicyField({ settingKey, label, value, policy, profiles = {}, canEdit, settings, branches = [], labels = [], inheritLabel = 'Inherit' }) {
+    const effective = policy?.values?.[settingKey];
+    const source = policy?.sources?.[settingKey];
+    const hasOwnValue = value !== null && value !== undefined && value !== '' && !(Array.isArray(value) && value.length === 0);
+    const initialMode = booleanFields.includes(settingKey)
+        ? value === true ? 'on' : value === false ? 'off' : 'inherit'
+        : hasOwnValue ? 'custom' : 'inherit';
+    const [mode, setMode] = useState(initialMode);
+    const ownValue = Array.isArray(value) ? value.join(', ') : value ?? '';
+    const profileNames = [...new Set(['default', ...Object.keys(profiles), ...(value ? [String(value)] : [])])];
+    const options = settingKey === 'scanners' ? scannerOptions
+        : settingKey === 'allowed_profiles' ? Object.keys(profiles).map((name) => ({ value: name, label: name, description: profiles[name] }))
+            : settingKey === 'target_branches' ? branches
+                : settingKey === 'mr_labels' ? labels : [];
+
+    function selectMode(keys) {
+        const next = [...keys][0];
+        if (next) setMode(String(next));
+    }
+
+    return <div className={`setting ${settingKey === 'review_rules' ? 'wide-setting' : ''}`}>
+        <div className="setting-heading">
+            <span className="setting-title">{label}</span>
+            <UsageBadges fields={usage[settingKey]} />
+        </div>
+        {booleanFields.includes(settingKey)
+            ? <>
+                <ToggleButtonGroup className="policy-segments" selectionMode="single" selectedKeys={[mode]}
+                    onSelectionChange={selectMode} isDisabled={!canEdit} aria-label={`${label} state`}>
+                    <ToggleButton id="inherit">{inheritLabel}</ToggleButton>
+                    <ToggleButton id="on">On</ToggleButton>
+                    <ToggleButton id="off">Off</ToggleButton>
+                </ToggleButtonGroup>
+                <input type="hidden" name={settingKey} value={mode === 'on' ? 'true' : mode === 'off' ? 'false' : 'inherit'} disabled={!canEdit} />
+            </>
+            : choiceFields.includes(settingKey)
+                ? <SelectField aria-label={label} name={settingKey} defaultValue={String(value ?? 'inherit')} isDisabled={!canEdit}
+                    options={[
+                        ['inherit', inheritLabel],
+                        ...(settingKey === 'review_depth' ? ['compact', 'standard', 'deep'] : profileNames)
+                            .map((choice) => [choice, profiles[choice] ? `${choice} · ${profiles[choice]}` : choice]),
+                    ]} />
+                : <>
+                    <ToggleButtonGroup className="policy-segments" selectionMode="single" selectedKeys={[mode]}
+                        onSelectionChange={selectMode} isDisabled={!canEdit} aria-label={`${label} source`}>
+                        <ToggleButton id="inherit">{inheritLabel}</ToggleButton>
+                        <ToggleButton id="custom">Custom</ToggleButton>
+                    </ToggleButtonGroup>
+                    {mode === 'custom' ? (settingKey === 'review_rules'
+                        ? <TextArea aria-label={label} name={settingKey} rows={3} maxLength={2000} defaultValue={ownValue} disabled={!canEdit} />
+                        : lists.includes(settingKey)
+                            ? <MultiSelectField label={label} hideLabel name={settingKey} defaultValue={Array.isArray(value) ? value : []}
+                                options={options} isDisabled={!canEdit} allowCustom={settingKey === 'target_branches' || settingKey === 'mr_labels'}
+                                customLabel={settingKey === 'target_branches' ? 'Add a branch' : 'Add a label'}
+                                placeholder={settingKey === 'scanners' ? 'Choose scanners' : settingKey === 'allowed_profiles' ? 'Choose profiles' : 'Choose values'}
+                                hint={settingKey === 'scanners' ? 'External scanners run only when their binary is installed on the review host. Unavailable tools are reported per run. Clear all to disable scanning.' : undefined} />
+                            : <TextInput aria-label={label} name={settingKey} type={settingKey === 'frequency_minutes' ? 'number' : 'text'}
+                                min={0} max={1440} defaultValue={ownValue} disabled={!canEdit} />)
+                        : <input type="hidden" name={settingKey} value="inherit" disabled={!canEdit} />}
+                </>}
+        {policy && <div className="setting-effective">
+            <small>Effective: <strong>{effectiveLabel(effective)}</strong> · {source === 'default' ? 'default' : source === 'repository' ? 'set here' : `from ${source}`}</small>
+            {policy.locked?.[settingKey] && <small><LockKeyhole size={12} aria-hidden="true" /> Locked by {policy.locked[settingKey]}</small>}
+        </div>}
+        {canEdit && <PolicyCheckbox name={`lock_${settingKey}`} selected={settings.locked_fields?.includes(settingKey)}>
+            <span className="policy-lock"><LockKeyhole size={11} aria-hidden="true" /> Lock for lower scopes</span>
+        </PolicyCheckbox>}
+    </div>;
 }
 
 export function RepositoryDetailsForm({ path, repository, teams, defaultBranch, onSaved, editable }) {
@@ -91,7 +212,7 @@ export function RepositoryDetailsForm({ path, repository, teams, defaultBranch, 
     </Panel>;
 }
 
-export function PolicyForm({ path, scope, settings = {}, policy, profiles = {}, onSaved, editable = true }) {
+export function PolicyForm({ path, scope, settings = {}, policy, profiles = {}, branches = [], labels = [], onSaved, editable = true }) {
     const [pending, setPending] = useState(false);
     const [error, setError] = useState('');
     const [saved, setSaved] = useState(false);
@@ -100,17 +221,21 @@ export function PolicyForm({ path, scope, settings = {}, policy, profiles = {}, 
     async function submit(event) {
         event.preventDefault();
         const fields = new FormData(event.currentTarget);
-        const changes = { locked_fields: (settings.locked_fields ?? []).filter(inheritedLock) };
+        const locked = new Set((settings.locked_fields ?? []).filter(inheritedLock));
+        const changes = {};
         for (const key of Object.values(groups).flatMap(Object.keys)) {
-            if (!fields.has(key) && !fields.has(`override_${key}`)) continue;
+            const entries = lists.includes(key) ? fields.getAll(`${key}[]`) : [];
+            if (!fields.has(key) && entries.length === 0) continue;
             const value = fields.get(key);
-            if (strings.includes(key) && !fields.has(`override_${key}`)) changes[key] = null;
-            else if (lists.includes(key)) changes[key] = value.split(',').map((entry) => entry.trim()).filter(Boolean);
-            else if (key === 'frequency_minutes') changes[key] = Number(value);
+            if (value === 'inherit') changes[key] = null;
+            else if (lists.includes(key)) changes[key] = entries.map((entry) => entry.trim()).filter(Boolean);
+            else if (key === 'frequency_minutes') changes[key] = value === '' ? null : Number(value);
             else if (key === 'review_rules') changes[key] = value ?? '';
-            else changes[key] = value === 'inherit' ? null : value === 'true' ? true : value === 'false' ? false : value;
-            if (fields.has(`lock_${key}`)) changes.locked_fields.push(key);
+            else if (value === 'true' || value === 'false') changes[key] = value === 'true';
+            else changes[key] = value;
+            if (fields.has(`lock_${key}`)) locked.add(key);
         }
+        changes.locked_fields = [...locked];
         setPending(true);
         setError('');
         setSaved(false);
@@ -125,39 +250,24 @@ export function PolicyForm({ path, scope, settings = {}, policy, profiles = {}, 
         }
     }
 
-    const names = [...new Set(['default', ...Object.keys(profiles), ...(settings.ai_profile ? [settings.ai_profile] : [])])];
     return <Panel title="Review settings" description="Defaults inherit from organization to team to repository. Locked settings cannot be changed at a lower scope."
         action={!editable && <Status value="viewer">Read only</Status>}>
         <form className="form-stack" key={JSON.stringify(settings)} onSubmit={submit}>
+            <p className="fine-print policy-legend">Badges show where a setting applies. <strong>{scope === 'organization' ? 'Default' : 'Inherit'}</strong> {scope === 'organization' ? 'uses built-in values' : 'keeps the parent value'}; <strong>On/Off</strong> or <strong>Custom</strong> overrides it at this scope.</p>
             {Object.entries(groups).map(([group, fields], index) => <Collapsible className="policy-group" key={group} defaultExpanded={index === 0}
                 title={<span><strong>{group}</strong><small>{descriptions[group]}</small></span>}>
                 <div className="settings-grid">
-                    {Object.entries(fields).map(([key, label]) => {
-                        const value = settings[key];
-                        const effective = policy?.values[key];
-                        const canEdit = editable && !inheritedLock(key);
-                        const choices = key === 'review_depth' ? ['compact', 'standard', 'deep'] : key === 'ai_profile' ? names : ['true', 'false'];
-                        const fieldValue = Array.isArray(value) ? value.join(', ') : value ?? '';
-                        return <div className={`setting ${key === 'review_rules' ? 'wide-setting' : ''}`} key={key}>
-                            {key === 'review_rules' ? <label className="field"><span>{label}</span><TextArea name={key} rows={3} maxLength={2000} defaultValue={fieldValue} disabled={!canEdit} /></label>
-                                : strings.includes(key) ? <TextInput label={label} name={key} type={key === 'frequency_minutes' ? 'number' : 'text'} min={0} max={1440}
-                                    placeholder={key === 'scanners' ? 'credentials, transport, gitleaks, semgrep, osv, trivy, checkov' : undefined} defaultValue={fieldValue} disabled={!canEdit} />
-                                    : <SelectField label={label} name={key} defaultValue={String(value ?? 'inherit')} isDisabled={!canEdit}
-                                        options={[
-                                            ['inherit', 'Inherit'],
-                                            ...choices.map((choice) => [choice, choice === 'true' ? 'On' : choice === 'false' ? 'Off' : profiles[choice] ? `${choice} · ${profiles[choice]}` : choice]),
-                                        ]} />}
-                            {policy && <div className="setting-effective"><small>Effective: <strong>{effectiveLabel(effective)}</strong> · {policy.sources[key]}</small>
-                                {policy.locked?.[key] && <small><LockKeyhole size={12} aria-hidden="true" /> Locked by {policy.locked[key]}</small>}</div>}
-                            {strings.includes(key) && canEdit && <PolicyCheckbox name={`override_${key}`} selected={value != null}>Override inherited value</PolicyCheckbox>}
-                            {canEdit && <PolicyCheckbox name={`lock_${key}`} selected={settings.locked_fields?.includes(key)}>Lock at this scope</PolicyCheckbox>}
-                        </div>;
-                    })}
+                    {Object.entries(fields).map(([key, label]) => <PolicyField key={key} settingKey={key} label={label} value={settings[key]}
+                        policy={policy} profiles={profiles} canEdit={editable && !inheritedLock(key)} settings={settings}
+                        branches={branches} labels={labels} inheritLabel={scope === 'organization' ? 'Default' : 'Inherit'} />)}
                 </div>
                 {group === 'Execution' && <>
                     <p className="fine-print">Review depth controls the evidence that fits in each AI pass. All depths search the repository and review eligible diff batches.</p>
-                    <p className="fine-print">With every-MR coverage off, enter one or more target branches or labels separated by commas.</p>
+                    <p className="fine-print">With every-MR coverage off, choose one or more target branches or labels in the fields above.</p>
                 </>}
+                {group === 'GitLab comments' && policy && !policy.values.gitlab && <Notice tone="warning">
+                    GitLab delivery is off. These comment settings take effect when <strong>GitLab</strong> is turned on under Destinations.
+                </Notice>}
             </Collapsible>)}
             {error && <Notice tone="danger">{error}</Notice>}
             {saved && <Notice tone="success">Settings saved.</Notice>}

@@ -1,4 +1,5 @@
-import { Alert, Card, Chip, Disclosure, Input, Label, ListBox, Modal, Select, Spinner } from '@heroui/react';
+import { useState } from 'preact/hooks';
+import { Alert, Autocomplete, Button, Card, Chip, Disclosure, Input, Label, ListBox, Modal, SearchField, Select, Spinner, Tag, TagGroup, useFilter } from '@heroui/react';
 import { ArrowUpRight, ChevronRight, ScanLine } from 'lucide-preact';
 
 const statusLabels = {
@@ -82,6 +83,79 @@ export function SelectField({ label, options, leading, className = 'field', ...p
             {options.map(([key, text]) => <ListBox.Item id={key} key={key} textValue={text}>{text}<ListBox.ItemIndicator /></ListBox.Item>)}
         </ListBox></Select.Popover>
     </Select>;
+}
+
+export function MultiSelectField({ label, name, options = [], defaultValue = [], placeholder = 'Select…', hint, isDisabled, allowCustom = false, customLabel = 'Add value', hideLabel = false, className = 'field' }) {
+    const initial = [...new Set((defaultValue ?? []).map(String).filter(Boolean))];
+    const [selected, setSelected] = useState(initial);
+    const [draft, setDraft] = useState('');
+    const { contains } = useFilter({ sensitivity: 'base' });
+    const entries = new Map(options.map((option) => {
+        const entry = Array.isArray(option)
+            ? { value: String(option[0]), label: option[1], description: option[2] }
+            : { value: String(option.value), label: option.label, description: option.description };
+        return [entry.value, entry];
+    }));
+    for (const value of initial) entries.set(value, entries.get(value) ?? { value, label: value });
+
+    function add(value) {
+        const entry = String(value ?? '').trim();
+        if (!entry) return;
+        setSelected((current) => current.includes(entry) ? current : [...current, entry]);
+        setDraft('');
+    }
+
+    return <div className={`${className} multi-field`}>
+        <Autocomplete className="multi-select" selectionMode="multiple" value={selected}
+            onChange={(keys) => setSelected([...(keys ?? [])].map(String))} isDisabled={isDisabled}
+            placeholder={placeholder} aria-label={label ?? name}>
+            {label && !hideLabel && <Label>{label}</Label>}
+            <Autocomplete.Trigger>
+                <Autocomplete.Value>
+                    {({ isPlaceholder }) => isPlaceholder || selected.length === 0
+                        ? <span className="multi-placeholder">{placeholder}</span>
+                        : <TagGroup size="sm" aria-label={`${label ?? 'Selected'} values`} onRemove={(keys) => setSelected((current) => current.filter((value) => !keys.has(value)))}>
+                            <TagGroup.List>
+                                {selected.map((value) => <Tag id={value} key={value}>{entries.get(value)?.label ?? value}</Tag>)}
+                            </TagGroup.List>
+                        </TagGroup>}
+                </Autocomplete.Value>
+                {selected.length > 0 && <Autocomplete.ClearButton aria-label={`Clear ${label ?? 'selection'}`} />}
+                <Autocomplete.Indicator />
+            </Autocomplete.Trigger>
+            <Autocomplete.Popover>
+                <Autocomplete.Filter filter={contains}>
+                    <SearchField aria-label={`Search ${label ?? 'options'}`} variant="secondary">
+                        <SearchField.Group>
+                            <SearchField.SearchIcon />
+                            <SearchField.Input placeholder="Search…" />
+                            <SearchField.ClearButton />
+                        </SearchField.Group>
+                    </SearchField>
+                    <ListBox renderEmptyState={() => <p className="multi-empty">No matches</p>}>
+                        {[...entries.values()].map((option) => <ListBox.Item id={option.value} key={option.value} textValue={option.label}>
+                            <span className="multi-option"><strong>{option.label}</strong>{option.description && <small>{option.description}</small>}</span>
+                            <ListBox.ItemIndicator />
+                        </ListBox.Item>)}
+                    </ListBox>
+                </Autocomplete.Filter>
+            </Autocomplete.Popover>
+            {selected.length > 0
+                ? selected.map((value) => <input type="hidden" name={`${name}[]`} value={value} key={value} disabled={isDisabled} />)
+                : <input type="hidden" name={name} value="" disabled={isDisabled} />}
+        </Autocomplete>
+        {allowCustom && <div className="multi-add">
+            <Input value={draft} onInput={(event) => setDraft(event.currentTarget.value)} isDisabled={isDisabled}
+                aria-label={customLabel} placeholder={customLabel} autoComplete="off" spellCheck={false}
+                onKeyDown={(event) => {
+                    if (event.key !== 'Enter') return;
+                    event.preventDefault();
+                    add(draft);
+                }} />
+            <Button type="button" size="sm" variant="outline" isDisabled={isDisabled || !draft.trim()} onPress={() => add(draft)}>Add</Button>
+        </div>}
+        {hint && <small>{hint}</small>}
+    </div>;
 }
 
 export function Collapsible({ title, children, className = 'sub-disclosure', triggerClassName, defaultExpanded, onExpandedChange }) {

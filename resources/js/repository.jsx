@@ -16,7 +16,7 @@ const sections = {
     issues: ['Issues', Bug], analytics: ['Analytics', BarChart3], integrations: ['Integrations', Plug], settings: ['Settings', Settings2],
 };
 
-function ReviewDialog({ target, aiAvailable, aiSettingsUrl, dashboardVisible, onSubmit, onClose }) {
+function ReviewDialog({ target, aiAvailable, aiSettingsUrl, dashboardVisible, scanners = [], onSubmit, onClose }) {
     const [pending, setPending] = useState(false);
     const [error, setError] = useState('');
 
@@ -47,9 +47,9 @@ function ReviewDialog({ target, aiAvailable, aiSettingsUrl, dashboardVisible, on
                     <Checkbox.Control><Checkbox.Indicator /></Checkbox.Control>
                     <span><strong>AI review</strong><small>{aiAvailable ? 'Reviews changed code with relevant repository context.' : 'No AI provider is available under this repository’s policy.'}</small></span>
                 </Checkbox.Content></Checkbox>
-                <Checkbox name="security" defaultSelected><Checkbox.Content>
+                <Checkbox name="security" defaultSelected={scanners.length > 0} isDisabled={scanners.length === 0}><Checkbox.Content>
                     <Checkbox.Control><Checkbox.Indicator /></Checkbox.Control>
-                    <span><strong>Security scan</strong><small>Checks for exposed credentials and insecure transport. No AI model is required.</small></span>
+                    <span><strong>Security scan</strong><small>{scanners.length ? `Runs ${scanners.join(', ')}. No AI model is required.` : 'No scanners are enabled by this repository’s policy.'}</small></span>
                 </Checkbox.Content></Checkbox>
             </fieldset>
             {!aiAvailable && aiSettingsUrl && <a href={aiSettingsUrl} className="inline-link">Set up AI in Workspace settings</a>}
@@ -291,17 +291,26 @@ export function Repository({ repository, organization, page, detail, reloadWorks
             case 'integrations':
                 return <Integrations path={path} current={current} binding={data.gitlab} admin={admin}
                     canReview={canReview} policy={data.policy.values} onSaved={saved} section={detail} settingsUrl={link('settings')} />;
-            case 'settings':
+            case 'settings': {
+                const mergeRequests = data.merge_requests ?? [];
+                const branches = [...new Set([
+                    current.target, data.gitlab?.active ? data.gitlab.default_branch : null,
+                    ...mergeRequests.map((mr) => mr.target_branch), ...(current.settings?.target_branches ?? []),
+                ].filter(Boolean))].map((branch) => ({ value: branch, label: branch }));
+                const labels = [...new Set([
+                    ...mergeRequests.flatMap((mr) => mr.labels ?? []), ...(current.settings?.mr_labels ?? []),
+                ].filter(Boolean))].map((name) => ({ value: name, label: name }));
                 return <>
                     <RepositoryDetailsForm path={path} repository={current} teams={organization.role === 'admin' ? organization.teams : null}
                         defaultBranch={data.gitlab?.active ? data.gitlab.default_branch : undefined} onSaved={saved} editable={admin} />
                     <PolicyForm path={path} scope="repository" settings={current.settings ?? {}} policy={data.policy}
-                        profiles={data.ai_profiles} onSaved={saved} editable={admin} />
+                        profiles={data.ai_profiles} branches={branches} labels={labels} onSaved={saved} editable={admin} />
                     {admin && <>
                         <MembersPanel path={path} />
                         <RepositoryRemoval path={path} name={current.name} onDeleted={deleted} />
                     </>}
                 </>;
+            }
             default:
                 return <RepositoryOverview current={current} data={data} link={link} onReview={onReview} />;
         }
@@ -327,6 +336,7 @@ export function Repository({ repository, organization, page, detail, reloadWorks
         {detailPage && <a className="inline-link back-link" href={link(selected)}><ArrowLeft size={15} aria-hidden="true" /> Back to {sections[selected][0].toLowerCase()}</a>}
         <div className="section-stack">{view()}</div>
         {creating && data && <ReviewDialog target={current.target} aiAvailable={data.ai_available} dashboardVisible={data.policy.values.dashboard}
+            scanners={data.policy.values.scanners ?? []}
             aiSettingsUrl={organization.role === 'admin' ? workspaceUrl(organization.id, { page: 'settings' }) : undefined}
             onSubmit={start} onClose={() => setCreating(false)} />}
     </>;

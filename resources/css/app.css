@@ -298,6 +298,33 @@ textarea { resize: vertical; }
 .setting-effective { display: grid; gap: 3px; overflow-wrap: anywhere; }
 .setting-effective svg { display: inline; vertical-align: -.1em; }
 .policy-check { font-size: .73rem; }
+.policy-legend { padding: 0 2px 2px; }
+.setting-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+.setting-title { font-weight: 650; font-size: .79rem; }
+.usage-badges { display: inline-flex; flex-wrap: wrap; gap: 3px; }
+.usage-badge { display: inline-flex; align-items: center; gap: 3px; padding: 1px 5px; border-radius: 5px; background: var(--default); color: var(--muted); font-size: .65rem; font-weight: 620; }
+.policy-segments { justify-self: start; flex-wrap: wrap; }
+.policy-segments .toggle-button { height: 28px; min-height: 28px; padding-inline: 9px; border-radius: 6px; font-size: .73rem; font-weight: 620; }
+.policy-segments .toggle-button-group__separator { display: none; }
+.policy-lock { display: inline-flex; align-items: center; gap: 4px; }
+.multi-field { gap: 6px; }
+.multi-field .autocomplete { width: 100%; min-width: 0; }
+.multi-field .autocomplete__trigger { width: 100%; min-width: 0; align-items: flex-start; }
+.multi-field .autocomplete__value { min-width: 0; }
+.multi-field .tag-group { width: 100%; }
+.multi-field .tag-group__list { gap: 4px; }
+.multi-field .tag { max-width: 100%; font-size: .73rem; }
+.multi-placeholder { color: var(--field-placeholder, var(--muted)); }
+.multi-add { display: flex; align-items: center; gap: 6px; }
+.multi-add .input { flex: 1; min-width: 0; }
+.multi-option { display: grid; gap: 2px; }
+.multi-option small { color: var(--muted); font-size: .72rem; }
+.multi-empty { padding: 8px; color: var(--muted); font-size: .8rem; }
+.feature-list { display: grid; gap: 2px; }
+.feature-list li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--separator); }
+.feature-list li:last-child { border-bottom: 0; }
+.feature-list .row-name { flex: 1; }
+.feature-list small { display: block; margin-top: 2px; }
 
 .auth-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); min-height: 100dvh; }
 .auth-content { display: flex; flex-direction: column; align-items: flex-start; gap: clamp(22px, 7vh, 75px); padding: clamp(18px, 4.5vw, 60px); }
