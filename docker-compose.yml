@@ -1,0 +1,103 @@
+name: codeadvisor
+
+x-codeadvisor: &codeadvisor
+  build:
+    context: .
+    dockerfile: Dockerfile
+  image: codeadvisor:local
+  environment:
+    APP_NAME: ${APP_NAME:-CodeAdvisor}
+    APP_ENV: ${APP_ENV:-production}
+    APP_KEY: ${APP_KEY:-}
+    APP_DEBUG: ${APP_DEBUG:-false}
+    APP_URL: ${APP_URL:-http://localhost:8000}
+    ASSET_URL: ${ASSET_URL:-}
+    DB_CONNECTION: pgsql
+    DB_HOST: db
+    DB_PORT: "5432"
+    DB_DATABASE: ${POSTGRES_DB:-codeadvisor}
+    DB_USERNAME: ${POSTGRES_USER:-codeadvisor}
+    DB_PASSWORD: ${POSTGRES_PASSWORD:-codeadvisor}
+    DB_URL: ""
+    SESSION_DRIVER: ${SESSION_DRIVER:-database}
+    QUEUE_CONNECTION: ${QUEUE_CONNECTION:-database}
+    CODEADVISOR_DNS_OVER_HTTPS: ${CODEADVISOR_DNS_OVER_HTTPS:-false}
+    CODEADVISOR_ALLOW_SHARED_AI: ${CODEADVISOR_ALLOW_SHARED_AI:-false}
+    CODEADVISOR_AI_BASE_URL: ${CODEADVISOR_AI_BASE_URL:-https://api.openai.com/v1}
+    CODEADVISOR_AI_MODEL: ${CODEADVISOR_AI_MODEL:-gpt-4.1-mini}
+    CODEADVISOR_AI_KEY: ${CODEADVISOR_AI_KEY:-}
+    CODEADVISOR_AI_INPUT_USD_PER_MILLION: ${CODEADVISOR_AI_INPUT_USD_PER_MILLION:-}
+    CODEADVISOR_AI_OUTPUT_USD_PER_MILLION: ${CODEADVISOR_AI_OUTPUT_USD_PER_MILLION:-}
+    CODEADVISOR_AI_PROFILES: ${CODEADVISOR_AI_PROFILES:-{}}
+    CODEADVISOR_SEMGREP_CONFIG: ${CODEADVISOR_SEMGREP_CONFIG:-}
+    CODEADVISOR_TRIVY_DB_REPOSITORY: ${CODEADVISOR_TRIVY_DB_REPOSITORY:-}
+    INERTIA_SSR_ENABLED: ${INERTIA_SSR_ENABLED:-true}
+    INERTIA_SSR_URL: http://127.0.0.1:13714
+    INERTIA_SSR_TIMEOUT: ${INERTIA_SSR_TIMEOUT:-2}
+  volumes:
+    - app-storage:/app/storage
+  networks:
+    - codeadvisor
+  restart: unless-stopped
+
+services:
+  codeadvisor-app:
+    <<: *codeadvisor
+    init: true
+    command: ["sh", "-ec", "php artisan migrate --force && exec node bin/serve-web.mjs"]
+    ports:
+      - "${APP_BIND:-127.0.0.1}:${APP_PORT:-8000}:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "php", "-r", "exit(@file_get_contents('http://127.0.0.1:8000/up') === false ? 1 : 0);"]
+      interval: 4s
+      timeout: 3s
+      retries: 20
+      start_period: 15s
+
+  codeadvisor-worker:
+    <<: *codeadvisor
+    command: ["php", "artisan", "queue:work", "--sleep=3", "--timeout=240", "--tries=2"]
+    volumes:
+      - app-storage:/app/storage
+      - trivy-cache:/var/cache/trivy
+    depends_on:
+      codeadvisor-app:
+        condition: service_healthy
+    stop_grace_period: 260s
+
+  codeadvisor-scheduler:
+    <<: *codeadvisor
+    command: ["php", "artisan", "schedule:work"]
+    depends_on:
+      codeadvisor-app:
+        condition: service_healthy
+    stop_grace_period: 30s
+
+  db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-codeadvisor}
+      POSTGRES_USER: ${POSTGRES_USER:-codeadvisor}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-codeadvisor}
+    volumes:
+      - db-data:/var/lib/postgresql
+    networks:
+      - codeadvisor
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", 'pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 4s
+      timeout: 3s
+      retries: 20
+
+networks:
+  codeadvisor:
+    driver: bridge
+
+volumes:
+  app-storage:
+  trivy-cache:
+  db-data:

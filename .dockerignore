@@ -9,6 +9,7 @@
 /public/hot
 /database/*.sqlite*
 /bootstrap/cache/*.php
+/bootstrap/ssr
 /storage
 /benchmarks
 /docs

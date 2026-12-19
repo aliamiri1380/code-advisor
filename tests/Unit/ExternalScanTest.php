@@ -27,7 +27,7 @@ final class ExternalScanTest extends TestCase
             @unlink($script);
         }
         foreach (['CODEADVISOR_GITLEAKS_BIN', 'CODEADVISOR_SEMGREP_BIN', 'CODEADVISOR_OSV_BIN', 'CODEADVISOR_TRIVY_BIN',
-            'CODEADVISOR_SEMGREP_CONFIG', 'CODEADVISOR_TRIVY_DB_REPOSITORY'] as $variable) {
+            'CODEADVISOR_CHECKOV_BIN', 'CODEADVISOR_SEMGREP_CONFIG', 'CODEADVISOR_TRIVY_DB_REPOSITORY'] as $variable) {
             putenv($variable);
         }
         foreach ($this->repositories as $repository) {
@@ -266,6 +266,33 @@ PHP);
         self::assertSame('completed', $result['status']['osv']['status']);
         self::assertCount(2, $result['findings']);
         self::assertSame(['osv:GHSA-one', 'osv:GHSA-two'], array_column($result['findings'], 'rule'));
+    }
+
+    public function test_checkov_skips_platform_downloads_and_reports_failed_checks(): void
+    {
+        $script = $this->script('checkov', <<<'PHP'
+<?php
+if (! in_array('--skip-download', $argv, true)) {
+    fwrite(STDERR, 'checkov attempted a platform download');
+    exit(1);
+}
+echo json_encode(['results' => ['failed_checks' => [[
+    'check_id' => 'CKV_DOCKER_2', 'check_name' => 'Ensure healthcheck', 'file_path' => 'example.env',
+    'file_line_range' => [1, 1], 'severity' => 'HIGH',
+]]]], JSON_THROW_ON_ERROR);
+PHP);
+        putenv('CODEADVISOR_CHECKOV_BIN='.$script);
+        $git = new GitRepository($this->repository);
+        $base = $git->commit('main');
+        $head = $git->commit('HEAD');
+
+        $result = (new ExternalScan())->run($git, $base, $head, $git->changedPaths($base, $head), ['checkov'],
+            hrtime(true) + 30_000_000_000, $git->inventory($head)['files']);
+
+        self::assertSame('completed', $result['status']['checkov']['status']);
+        self::assertCount(1, $result['findings']);
+        self::assertSame('checkov:CKV_DOCKER_2', $result['findings'][0]['rule']);
+        self::assertSame('high', $result['findings'][0]['severity']);
     }
 
     public function test_oversized_tool_output_is_stopped_and_reported(): void

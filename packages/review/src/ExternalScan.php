@@ -265,7 +265,7 @@ final class ExternalScan
             'osv' => [$binary, 'scan', '--format', 'json', '--recursive', $directory],
             'trivy' => [$binary, 'fs', '--format', 'json', '--quiet', '--scanners', 'vuln,misconfig,secret',
                 '--db-repository', $this->trivyDatabase(), $directory],
-            'checkov' => [$binary, '-d', $directory, '-o', 'json', '--quiet', '--compact'],
+            'checkov' => [$binary, '-d', $directory, '-o', 'json', '--quiet', '--compact', '--skip-download'],
         };
         try {
             $process = new Process($command, $directory, $this->environment(), null, $seconds);
