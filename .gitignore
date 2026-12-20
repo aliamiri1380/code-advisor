@@ -15,3 +15,5 @@
 !**/.gitignore
 /.phpunit.cache/
 /storage/app/gitlab/
+
+/storage/app/app-key

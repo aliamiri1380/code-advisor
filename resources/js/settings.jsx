@@ -2,7 +2,7 @@ import { useState } from 'preact/hooks';
 import { Button, Checkbox, TextArea, ToggleButton, ToggleButtonGroup } from '@heroui/react';
 import { GitPullRequest, LayoutGrid, LockKeyhole, Save, Terminal } from 'lucide-preact';
 import { api, useResource } from './api';
-import { Collapsible, Loading, MultiSelectField, Notice, Panel, SelectField, Status, TextInput } from './ui';
+import { Collapsible, Loading, MultiSelectField, Notice, Panel, SelectField, Status, TextInput, date } from './ui';
 
 const destinations = {
     dashboard: ['Dashboard', LayoutGrid],
@@ -318,5 +318,71 @@ export function MembersPanel({ path }) {
         <p className="fine-print">Viewers can read results. Reviewers can run reviews and triage issues. Administrators can manage settings and access.</p>
         {error && <Notice tone="danger">{error}</Notice>}
         {message && <Notice tone="success">{message}</Notice>}
+    </Panel>;
+}
+
+export function ApiKeysPanel() {
+    const { data: keys, error: loadError, pending, refresh } = useResource('/api-keys');
+    const [error, setError] = useState('');
+    const [busy, setBusy] = useState(false);
+    const [created, setCreated] = useState(null);
+
+    async function create(event) {
+        event.preventDefault();
+        setError('');
+        setBusy(true);
+        const form = event.currentTarget;
+        try {
+            setCreated(await api('/api-keys', { method: 'POST', body: Object.fromEntries(new FormData(form)) }));
+            form.reset();
+            await refresh();
+        } catch (failure) {
+            setError(failure.message);
+        } finally {
+            setBusy(false);
+        }
+    }
+
+    async function revoke(key) {
+        setError('');
+        setBusy(true);
+        try {
+            await api(`/api-keys/${key.id}`, { method: 'DELETE' });
+            if (created?.key?.id === key.id) setCreated(null);
+            await refresh();
+        } catch (failure) {
+            setError(failure.message);
+        } finally {
+            setBusy(false);
+        }
+    }
+
+    const mcpUrl = `${window.location.origin}/mcp`;
+    return <Panel title="API keys" description="Create scoped API keys for AI agents and scripts. Each key acts as your account and is limited to repositories and actions you can access.">
+        <p className="fine-print">Send keys only in the <code>X-API-Key</code> or <code>Authorization: Bearer</code> header to <code>/mcp</code> or <code>/api/v1</code>. Query-string tokens are rejected. Keys are stored hashed and shown once.</p>
+        {created && <Notice tone="warning" title="Copy this API key now">
+            <p>This key will not be shown again.</p>
+            <div className="secret-box"><strong>{created.key.name}</strong><p className="code-block">{created.token}</p></div>
+            <p className="fine-print">MCP endpoint: <code>{mcpUrl}</code></p>
+            <pre className="code-block">{JSON.stringify({ mcpServers: { codeadvisor: { type: 'http', url: mcpUrl, headers: { 'X-API-Key': created.token } } } }, null, 2)}</pre>
+        </Notice>}
+        {pending && !keys && <Loading>Loading API keys…</Loading>}
+        {loadError && <Notice tone="danger">{loadError}</Notice>}
+        {keys && (keys.length > 0 ? <ul className="record-list">{keys.map((key) => <li key={key.id}>
+            <span className="row-name"><strong>{key.name}</strong><small>{key.scope === 'write' ? 'Read and write' : 'Read only'} · expires {date(key.expires_at)}{key.expired ? ' (expired)' : ''} · last used {key.last_used_at ? date(key.last_used_at) : 'never'}</small></span>
+            <Status value={key.expired ? 'expired' : 'active'}>{key.expired ? 'Expired' : 'Active'}</Status>
+            <Button variant="danger-soft" size="sm" isDisabled={busy} aria-label={`Revoke ${key.name}`} onPress={() => revoke(key)}>Revoke</Button>
+        </li>)}</ul> : <p className="subtle">No API keys yet.</p>)}
+        <form className="filter-row" onSubmit={create} key={created?.key?.id ?? 'form'}>
+            <TextInput label="Key name" name="name" maxLength={100} placeholder="Claude Desktop" required disabled={busy} />
+            <SelectField label="Access" name="scope" defaultValue="read" options={[
+                ['read', 'Read only'], ['write', 'Read and write (reviews and issue updates)'],
+            ]} />
+            <TextInput label="Expires" type="date" name="expires_at" required disabled={busy}
+                min={new Date(Date.now() + 86400000).toISOString().slice(0, 10)} />
+            <Button type="submit" isDisabled={busy}>{busy ? 'Working…' : 'Create API key'}</Button>
+        </form>
+        <p className="fine-print">Write access can queue reviews, update issues, and post GitLab comments where your role allows it. Key, member, and integration administration stays in the web session.</p>
+        {error && <Notice tone="danger">{error}</Notice>}
     </Panel>;
 }

@@ -298,6 +298,7 @@ Compose reads variables from your shell or a `.env` file in the project root. Al
 | `CODEADVISOR_ALLOW_SHARED_AI` | `false` | Enable legacy shared server AI profiles for workspaces without a workspace key |
 | `CODEADVISOR_AI_KEY` | _(empty)_ | Only needed for shared server profiles or standalone CLI usage |
 | `CODEADVISOR_AI_MODEL`, `CODEADVISOR_AI_BASE_URL` | `gpt-4.1-mini`, OpenAI | Shared server AI profile defaults |
+| `CODEADVISOR_MCP_RATE_LIMIT` | `200` | Requests per minute per API key for `/mcp` and `/api/v1` |
 | `CODEADVISOR_SEMGREP_CONFIG` | repository config or `p/default` | Override the Semgrep ruleset; repository `.semgrep.yml` files are mounted automatically |
 | `CODEADVISOR_TRIVY_DB_REPOSITORY` | `ghcr.io/aquasecurity/trivy-db` | Trivy vulnerability DB source; point to a reachable mirror if GHCR is blocked |
 | `INERTIA_SSR_ENABLED` | `true` | Enable server-side rendering for the landing page |
@@ -423,6 +424,32 @@ codeadvisor sync <local-run-id>
 The workspace supplies effective policy and any permitted AI provider. Results upload only with `sync` or `--sync` and only when **Dashboard** delivery is enabled. Synced local runs appear as **Unverified snapshots** when the commit is not known to the server. The token is stored in macOS Keychain or Linux Secret Service (`secret-tool`); for non-interactive use, inject `CODEADVISOR_TOKEN`.
 
 ---
+
+## API keys and MCP server
+
+CodeAdvisor exposes a stateless Streamable HTTP MCP server at `/mcp`, plus a matching JSON API under `/api/v1`, authenticated with user-owned API keys.
+
+1. Open **Workspace settings → API keys** and create a key. Choose **Read only** or **Read and write** and a required expiry date (up to ten years ahead).
+2. Copy the key immediately; it is shown once and stored hashed.
+3. Send it in the `X-API-Key` or `API-Key` header, or as `Authorization: Bearer <key>` for MCP clients. Query-string tokens are rejected, and conflicting credentials fail with `401`.
+
+Example MCP client configuration:
+
+```json
+{
+  "mcpServers": {
+    "codeadvisor": {
+      "type": "http",
+      "url": "https://codeadvisor.example.com/mcp",
+      "headers": { "X-API-Key": "ca_..." }
+    }
+  }
+}
+```
+
+Every call runs as the key owner using the same organization, team, repository, and review-policy checks as the web workspace. Read tools cover repositories, file listings and bounded line reads, Git and merge-request diffs, index statistics, symbol lookup, review runs and prior findings, issues, and synchronized GitLab merge requests. Write keys can also queue reviews, update issue lifecycle states, and post GitLab merge-request comments where the owner has reviewer or admin access. GitLab credentials, AI provider keys, API-key management, and workspace administration stay server-side and session-only.
+
+Results are bounded and redacted with the same secret scanner used by reviews. Requests are limited to `CODEADVISOR_MCP_RATE_LIMIT` requests per minute per key (default `200`), and authenticated/denied API and MCP calls are recorded in `api_audit_logs`. Revoke keys from **Workspace settings → API keys** when they are no longer needed.
 
 ## GitLab integration
 

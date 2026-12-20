@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\AiProviderController;
+use App\Http\Controllers\ApiKeyController;
 use App\Http\Controllers\AnalyticsController;
 use App\Http\Controllers\DiscussionController;
 use App\Http\Controllers\GitLabController;
@@ -23,6 +24,7 @@ Route::pattern('issue', '[0-9]+');
 Route::pattern('iid', '[0-9]+');
 Route::pattern('member', '[0-9]+');
 Route::pattern('note', '[0-9]+');
+Route::pattern('apiKey', '[0-9]+');
 
 $members = function (): void {
     Route::get('/members', [MemberController::class, 'index']);
@@ -39,6 +41,9 @@ Route::prefix('api')->group(function () use ($members): void {
 
     Route::middleware('auth')->group(function () use ($members): void {
         Route::post('/session/logout', [SessionController::class, 'logout']);
+        Route::get('/api-keys', [ApiKeyController::class, 'index']);
+        Route::post('/api-keys', [ApiKeyController::class, 'store'])->middleware('throttle:12,1');
+        Route::delete('/api-keys/{apiKey}', [ApiKeyController::class, 'destroy']);
         Route::get('/organizations', [WorkspaceController::class, 'index']);
         Route::post('/organizations', [WorkspaceController::class, 'createOrganization']);
         Route::prefix('organizations/{organization}')->group(function () use ($members): void {

@@ -8,7 +8,7 @@ import { Brand } from './brand';
 import { useWorkspaceLocation, workspaceUrl } from './navigation';
 import { RepositoryDirectory, ReviewMethods, ScopeOverview, Welcome } from './overview';
 import { Repository } from './repository';
-import { MembersPanel, PolicyForm } from './settings';
+import { ApiKeysPanel, MembersPanel, PolicyForm } from './settings';
 import { ThemeSelect } from './theme';
 import { Breadcrumbs, Dialog, EmptyState, Loading, Notice, PageHeader, Panel, renderEscapeDismiss, SelectField, TextInput } from './ui';
 
@@ -130,6 +130,7 @@ function ScopePage({ page, organization, team, onCreate, refresh }) {
             {!team && organization.role === 'admin' && <AiProviderPanel path={orgPath} organization={organization} onSaved={refresh} />}
             <PolicyForm path={scopePath} scope={team ? 'team' : 'organization'} settings={record.settings ?? {}}
                 policy={record.policy} profiles={organization.ai_profiles} onSaved={refresh} editable={record.role === 'admin'} />
+            {!team && <ApiKeysPanel />}
             {record.role === 'admin' && <MembersPanel path={scopePath} />}
         </> : <Panel><EmptyState icon={Settings2} title="Scope settings aren’t available">Open a repository to see the settings you have access to.</EmptyState></Panel>)}
     </>;
