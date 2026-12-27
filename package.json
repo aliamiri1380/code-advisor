@@ -13,7 +13,7 @@
     "@heroui/styles": "3.2.9",
     "@inertiajs/react": "3.11.0",
     "@internationalized/date": "3.12.4",
-    "lucide-preact": "1.89.0",
+    "lucide-preact": "1.96.0",
     "preact": "11.3.0",
     "preact-render-to-string": "6.8.4",
     "react": "19.3.1",
