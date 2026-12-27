@@ -8,7 +8,7 @@ COPY resources ./resources
 RUN npm run build
 
 # Runtime image: PHP 8.3, Node for SSR, Git 2.41+, and every supported scanner.
-FROM php:8.3-cli-trixie@sha256:19b402dd653a148ab6f93d2d7e001d17dab084563d6236c357539e105947e6be AS runtime
+FROM php:8.6-cli-trixie@sha256:a0db6ef9e38b73a8f87ea30c1797bbb7425f4213488c98d43a25d989916b0a50 AS runtime
 
 ARG TARGETARCH
 ARG GITLEAKS_VERSION=8.30.1
