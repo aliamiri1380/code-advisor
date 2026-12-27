@@ -1,10 +1,15 @@
+[![CI](https://github.com/aliamiri1380/code-advisor/actions/workflows/ci.yml/badge.svg)](https://github.com/aliamiri1380/code-advisor/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 # CodeAdvisor
 
-**CodeAdvisor is an open-source, self-hosted code review workspace.** It reviews GitLab merge requests, branches and commits from a web dashboard, and local Git changes from a CLI — all through one shared PHP review engine.
+**CodeAdvisor is an open-source, self-hosted code review workspace.** It reviews GitLab merge requests, branches and commits from a web dashboard, and local Git changes from a CLI — all through one shared PHP review engine. It also exposes an MCP server and JSON API for AI agents.
+
+**Project site / live demo:** [codeadvisor.roxon.ir](https://codeadvisor.roxon.ir)
 
 AI findings are checked against repository evidence before they are reported. Security scanners run independently of the AI. Issues keep stable identities across reviews, fixes, and regressions, and results can be delivered to GitLab, the dashboard, and the CLI independently.
 
-**Quick links:** [Quick start](#quick-start) · [Features](#what-codeadvisor-does) · [Architecture](#architecture) · [Docker self-hosting](#self-hosting-with-docker-compose) · [CLI](#command-line-interface) · [GitLab](#gitlab-integration) · [Local development](#local-development-without-docker) · [Architecture deep-dive](ARCHITECTURE.md)
+**Quick links:** [Quick start](#quick-start) · [Features](#what-codeadvisor-does) · [MCP & API](#api-keys-and-mcp-server) · [Architecture](#architecture) · [Docker self-hosting](#self-hosting-with-docker-compose) · [CLI](#command-line-interface) · [GitLab (beta)](#gitlab-integration-beta) · [Local development](#local-development-without-docker) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md) · [Architecture deep-dive](ARCHITECTURE.md)
 
 ## At a glance
 
@@ -17,16 +22,35 @@ AI findings are checked against repository evidence before they are reported. Se
 | **Issue lifecycle** | Durable issue IDs, observations, evidence, open/known/resolved/reintroduced/dismissed/accepted-risk states |
 | **Workspace policy** | Organizations → teams → repositories with inheritance, overrides, locks, and independent destinations |
 | **Delivery** | GitLab comments, dashboard, and CLI delivery are separate switches; managed CLI sync is opt-in |
-| **Self-hosting** | One `docker compose up -d --build` starts the app, worker, scheduler, PostgreSQL 18, and all scanners |
+| **Agent integration** | Streamable HTTP MCP server at `/mcp` and matching JSON API at `/api/v1`, with scoped expiring API keys, audit logs, and configurable per-key rate limits |
+| **Self-hosting** | One `docker compose up -d --build` (or the prebuilt multi-arch GHCR image) starts the app, worker, scheduler, PostgreSQL 18, and all scanners |
+
+## Screenshots
+
+![CodeAdvisor landing page](docs/screenshots/landing.png)
+
+| Review workspace | Issue tracking |
+| --- | --- |
+| ![CodeAdvisor review workspace](docs/screenshots/workspace.png) | ![CodeAdvisor issues list](docs/screenshots/issues.png) |
+
+![API keys panel](docs/screenshots/api-keys.png)
 
 ## Quick start
 
 You need [Docker Engine](https://docs.docker.com/engine/install/) with Docker Compose v2 (Docker Desktop on macOS/Windows works too). Linux `amd64` and `arm64` are both supported.
 
 ```sh
-git clone <your-fork-or-repository-url> CodeAdvisor
-cd CodeAdvisor
+git clone https://github.com/aliamiri1380/code-advisor.git
+cd code-advisor
 docker compose up -d --build
+```
+
+Or use the prebuilt multi-arch image from GitHub Container Registry (published on version tags):
+
+```sh
+export CODEADVISOR_IMAGE=ghcr.io/aliamiri1380/codeadvisor:latest
+docker compose pull
+docker compose up -d
 ```
 
 Open **http://localhost:8000** for the landing page or **http://localhost:8000/workspace** for the dashboard.
@@ -37,6 +61,8 @@ No `.env` file is required for a local start:
 - On the first start, CodeAdvisor generates a random `APP_KEY` and persists it in the shared `app-storage` volume. All services use the same key.
 - The PostgreSQL password defaults to `codeadvisor` for local use. **Set a strong `POSTGRES_PASSWORD` before exposing CodeAdvisor to a network.**
 - The app binds to `127.0.0.1` by default. Set `APP_BIND=0.0.0.0` or put a reverse proxy in front of it for remote access.
+- The Docker build verifies the native scanner binaries (Gitleaks, OSV-Scanner, Trivy) against their published SHA-256 checksums, verifies the Composer installer signature, and pins the base images by digest.
+- Standard security headers (CSP, HSTS over HTTPS, frame protection, and nosniff) are enabled by default. The session cookie is marked `Secure` automatically when `APP_URL` uses HTTPS.
 
 ### First steps in the UI
 
@@ -44,10 +70,11 @@ No `.env` file is required for a local start:
 2. Create an organization, then add a repository (a team is optional).
 3. Open **Workspace settings → AI providers** and save an OpenAI, OpenAI-compatible, or Anthropic API key to enable AI reviews. Security-only scans work without an AI key.
 4. Add code to review:
-   - connect a GitLab project under **Integrations → GitLab connection**, or
+   - connect a GitLab project under **Integrations → GitLab connection** (GitLab integration is in beta), or
    - for a server-side clone, run `docker compose exec codeadvisor-app php artisan codeadvisor:attach <repository-id> /path/in/container`, or
    - use the [CLI](#command-line-interface) from your local checkout.
 5. Open the repository and choose **New review**, or enable automatic/command-triggered GitLab reviews in **Settings → Execution**.
+6. To connect an AI agent or script, create a key under **Workspace settings → API keys** and follow [API keys and MCP server](#api-keys-and-mcp-server).
 
 ### Confirm the scanners are installed
 
@@ -240,8 +267,10 @@ flowchart TB
 | `bin/docker-entrypoint.sh` | Prepares shared volumes and persists a generated `APP_KEY` |
 | `database/migrations` | PostgreSQL/SQLite schema for all platform tables |
 | `routes/web.php`, `routes/api.php`, `routes/console.php` | Web/API routes, webhook and CLI endpoints, Artisan commands and schedule |
-| `tests`, `benchmarks`, `docs` | PHPUnit suite, reproducible benchmark tooling, design/release notes |
+| `tests`, `benchmarks` | PHPUnit suite, frontend compatibility test, reproducible benchmark tooling and archived runs |
+| `docs/openapi.yaml` | OpenAPI 3.1 description of `/api/v1` |
 | `Dockerfile`, `docker-compose.yml` | Self-hosting image and four-service Compose stack |
+| `CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, `CHANGELOG.md` | Contribution, security reporting, community, and release documentation |
 
 For the full design requirements and lifecycle rules, see [ARCHITECTURE.md](ARCHITECTURE.md).
 
@@ -259,7 +288,7 @@ The multi-stage `Dockerfile` builds the client and SSR bundles on Node 22, then 
 - external scanners on `PATH`: **Gitleaks**, **Semgrep**, **OSV-Scanner**, **Trivy**, and **Checkov**;
 - Python 3 virtual environment for Semgrep and Checkov;
 - a pre-cached Trivy vulnerability database in `/var/cache/trivy` (persisted in the `trivy-cache` volume);
-- pinned scanner versions as Docker build arguments (overridable with `--build-arg`).
+- pinned scanner versions as Docker build arguments (overridable with `--build-arg`), SHA-256 verification for downloaded binaries, signature verification for the Composer installer, and base images pinned by digest.
 
 Semgrep and Checkov run from `/opt/codeadvisor-scanners`; the other scanners are native binaries in `/usr/local/bin`.
 
@@ -286,8 +315,10 @@ Compose reads variables from your shell or a `.env` file in the project root. Al
 | --- | --- | --- |
 | `APP_PORT` | `8000` | Host port published by `codeadvisor-app` |
 | `APP_BIND` | `127.0.0.1` | Host interface to bind; use `0.0.0.0` to expose directly |
-| `APP_URL` | `http://localhost:8000` | Public origin used in links, canonical URLs, and webhooks |
+| `APP_URL` | `http://localhost:8000` | Public origin used in links, canonical URLs, webhooks, and HSTS/secure-cookie defaults. Set this to your public HTTPS origin in production. |
 | `ASSET_URL` | _(empty)_ | Optional public asset origin when assets are served separately |
+| `SESSION_SECURE_COOKIE` | _(auto)_ | Defaults to `true` when `APP_URL` starts with `https://`, otherwise `false`. Override only for unusual proxy setups. |
+| `CODEADVISOR_IMAGE` | `codeadvisor:local` | Compose image reference. Set to `ghcr.io/aliamiri1380/codeadvisor:latest` (or a version tag) to use the prebuilt image. |
 | `APP_KEY` | _(generated)_ | Laravel encryption key; if set, overrides the persisted generated key |
 | `APP_ENV` | `production` | Laravel environment; `.env.example` sets `local` for non-Docker development |
 | `APP_DEBUG` | `false` | Never enable in production |
@@ -298,7 +329,7 @@ Compose reads variables from your shell or a `.env` file in the project root. Al
 | `CODEADVISOR_ALLOW_SHARED_AI` | `false` | Enable legacy shared server AI profiles for workspaces without a workspace key |
 | `CODEADVISOR_AI_KEY` | _(empty)_ | Only needed for shared server profiles or standalone CLI usage |
 | `CODEADVISOR_AI_MODEL`, `CODEADVISOR_AI_BASE_URL` | `gpt-4.1-mini`, OpenAI | Shared server AI profile defaults |
-| `CODEADVISOR_MCP_RATE_LIMIT` | `200` | Requests per minute per API key for `/mcp` and `/api/v1` |
+| `CODEADVISOR_MCP_RATE_LIMIT` | `200` | Requests per minute per API key for `/mcp` and `/api/v1` (forwarded by Compose) |
 | `CODEADVISOR_SEMGREP_CONFIG` | repository config or `p/default` | Override the Semgrep ruleset; repository `.semgrep.yml` files are mounted automatically |
 | `CODEADVISOR_TRIVY_DB_REPOSITORY` | `ghcr.io/aquasecurity/trivy-db` | Trivy vulnerability DB source; point to a reachable mirror if GHCR is blocked |
 | `INERTIA_SSR_ENABLED` | `true` | Enable server-side rendering for the landing page |
@@ -318,7 +349,8 @@ Build arguments (use with `docker compose build --build-arg ...`):
 
 ### Public server checklist
 
-- Set `APP_URL` and `ASSET_URL` to the public HTTPS origin, e.g. `https://codeadvisor.example.com`.
+- Set `APP_URL` and `ASSET_URL` to the public HTTPS origin, e.g. `https://codeadvisor.example.com`. Do not leave `APP_URL` as `localhost` in production: it controls canonical/OG URLs, sitemap and robots links, HSTS, and secure session cookies.
+- Verify after deployment that `https://your-host/` returns `Content-Security-Policy`, `Strict-Transport-Security`, `X-Content-Type-Options`, `X-Frame-Options`, and `Referrer-Policy` headers, and that `Set-Cookie` includes `Secure`.
 - Set a strong `POSTGRES_PASSWORD` and an explicit `APP_KEY` if you manage secrets outside the volume. To generate one:
   ```sh
   printf 'base64:%s\n' "$(openssl rand -base64 32)"
@@ -357,7 +389,9 @@ docker compose down
 docker compose down -v
 ```
 
-The deployment workflow in `.github/workflows/deploy.yml` expects services named `codeadvisor-app`, `codeadvisor-worker`, and `codeadvisor-scheduler`. On a server that updates from Git, run `docker compose up -d --build` after pulling so the image picks up code and scanner changes.
+The deployment workflow in `.github/workflows/deploy.yml` is manual (`workflow_dispatch`) and expects the repository secrets `SERVER_HOST`, `SERVER_USER`, `SERVER_PORT`, and `SERVER_SSH_KEY`. It updates `/home/CodeAdvisor` and runs `docker compose up --build --force-recreate` for `codeadvisor-app`, `codeadvisor-worker`, and `codeadvisor-scheduler`. On a server that updates from Git, run `docker compose up -d --build` after pulling so the image picks up code and scanner changes.
+
+Prebuilt images are published to `ghcr.io/aliamiri1380/codeadvisor` for `linux/amd64` and `linux/arm64` by `.github/workflows/publish.yml` on `v*` tags, which also creates the GitHub release. Make the GHCR package public in GitHub package settings after the first publish if you want anonymous `docker compose pull` access.
 
 ### Scanner notes and limits
 
@@ -427,13 +461,13 @@ The workspace supplies effective policy and any permitted AI provider. Results u
 
 ## API keys and MCP server
 
-CodeAdvisor exposes a stateless Streamable HTTP MCP server at `/mcp`, plus a matching JSON API under `/api/v1`, authenticated with user-owned API keys.
+CodeAdvisor exposes a stateless Streamable HTTP MCP server at `/mcp`, plus a matching JSON API under `/api/v1`, authenticated with user-owned API keys. The OpenAPI description is in [`docs/openapi.yaml`](docs/openapi.yaml).
 
 1. Open **Workspace settings → API keys** and create a key. Choose **Read only** or **Read and write** and a required expiry date (up to ten years ahead).
 2. Copy the key immediately; it is shown once and stored hashed.
 3. Send it in the `X-API-Key` or `API-Key` header, or as `Authorization: Bearer <key>` for MCP clients. Query-string tokens are rejected, and conflicting credentials fail with `401`.
 
-Example MCP client configuration:
+Example MCP client configuration (the JSON shape used by Cursor and compatible clients; VS Code uses the same fields under `servers` in `.vscode/mcp.json`):
 
 ```json
 {
@@ -447,11 +481,25 @@ Example MCP client configuration:
 }
 ```
 
+Smoke-test the endpoint from a shell:
+
+```sh
+curl -sS -X POST https://codeadvisor.example.com/mcp \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -H 'X-API-Key: ca_...' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+```
+
+`/mcp` is a POST-only Streamable HTTP endpoint; `GET` and `DELETE` return `405` and there is no separate SSE endpoint. Clients that only support stdio servers can use a local HTTP-to-stdio bridge with the same header. The MCP server uses API-key headers rather than OAuth discovery, so it is intended for clients that support custom headers; ChatGPT web connectors that require OAuth are not supported out of the box.
+
 Every call runs as the key owner using the same organization, team, repository, and review-policy checks as the web workspace. Read tools cover repositories, file listings and bounded line reads, Git and merge-request diffs, index statistics, symbol lookup, review runs and prior findings, issues, and synchronized GitLab merge requests. Write keys can also queue reviews, update issue lifecycle states, and post GitLab merge-request comments where the owner has reviewer or admin access. GitLab credentials, AI provider keys, API-key management, and workspace administration stay server-side and session-only.
 
 Results are bounded and redacted with the same secret scanner used by reviews. Requests are limited to `CODEADVISOR_MCP_RATE_LIMIT` requests per minute per key (default `200`), and authenticated/denied API and MCP calls are recorded in `api_audit_logs`. Revoke keys from **Workspace settings → API keys** when they are no longer needed.
 
-## GitLab integration
+## GitLab integration (beta)
+
+> **Beta:** GitLab.com and self-hosted GitLab workflows are covered by HTTP/Git fixtures in the test suite, but live end-to-end verification against authorized GitLab projects is still open. Please report issues with details about your GitLab host and version.
 
 1. As a repository administrator, open **Integrations → GitLab connection**.
 2. Enter `gitlab.com` or your own publicly reachable GitLab hostname/HTTPS origin, plus your project's numeric ID. Use the instance address only, without a project path.
@@ -508,7 +556,9 @@ npm run build
 python3 -m unittest discover -s benchmarks
 ```
 
-The [CodeRabbit benchmark](benchmarks/README.md) records current engine status separately from the archived v3 pilot, including pinned GitHub and GitLab snapshots, saved runs, and source-blind scores. Live GitLab.com and self-hosted GitLab verification remains open.
+The [CodeRabbit benchmark](benchmarks/README.md) records current engine status separately from the archived v3 pilot, including pinned GitHub and GitLab snapshots, saved runs, and source-blind scores. Live GitLab.com and self-hosted GitLab verification remains open, and GitLab integration is therefore labelled beta.
+
+CI (`.github/workflows/ci.yml`) runs the PHPUnit suite, the client/SSR production build, the React DOM compatibility test, and the benchmark tooling tests on every push and pull request. Releases publish a multi-arch image to GHCR and create a GitHub release from the tag.
 
 ## Security model
 
@@ -518,6 +568,12 @@ The [CodeRabbit benchmark](benchmarks/README.md) records current engine status s
 - **AI boundaries:** approved providers receive bounded, redacted context. Repository content and model output cannot select credentials, change permissions, or perform writes. Only citations to visible numbered head lines survive verification.
 - **Scanner isolation:** scanners operate on a private temporary snapshot of changed text files, never execute repository code, receive a scrubbed environment, and run with time/output bounds.
 - **Local state:** standalone CLI keeps runs and index history on-device. Managed tokens use scoped credentials and are stored in the OS credential store or supplied via environment.
+- **API keys and MCP:** keys are hashed, expiring, user-owned, read/write-scoped, rate-limited per key, and rejected in query strings. MCP and `/api/v1` reuse repository access checks, redact secrets, and record audit logs. Key and integration administration remains session-only.
+- **HTTP hardening:** responses include a Content Security Policy, HSTS when served over HTTPS, frame denial, MIME nosniff, referrer and permissions policies. Session cookies are `HttpOnly`, `SameSite=Lax`, and automatically `Secure` on HTTPS deployments. `X-Powered-By` is removed.
+
+## Contributing
+
+Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup, checks, and pull request guidelines. Report security issues privately following [SECURITY.md](SECURITY.md), and follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## License
 

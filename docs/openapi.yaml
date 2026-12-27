@@ -1,0 +1,1037 @@
+openapi: 3.1.0
+info:
+  title: CodeAdvisor API
+  version: 1.0.0
+  description: |
+    JSON API for CodeAdvisor, matching the tools exposed by the MCP server at `/mcp`.
+    Every request runs as the API-key owner and enforces the same organization, team,
+    repository, and review-policy checks as the web workspace. Results are bounded and
+    secret-redacted.
+
+    Requests are rate limited per API key by `CODEADVISOR_MCP_RATE_LIMIT` (default 200
+    requests per minute). Read-only keys can call GET endpoints. Write endpoints require a
+    key with the `write` ability and reviewer-or-admin repository access.
+  license:
+    name: MIT
+    url: https://github.com/aliamiri1380/code-advisor/blob/main/LICENSE
+
+servers:
+  - url: https://codeadvisor.example.com
+    description: Self-hosted CodeAdvisor origin
+
+security:
+  - ApiKeyHeader: []
+  - ApiKeyAlias: []
+  - BearerAuth: []
+
+paths:
+  /api/v1/repositories:
+    get:
+      operationId: listRepositories
+      summary: List repositories visible to the API key owner
+      responses:
+        '200':
+          description: Repositories the caller can access
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [repositories]
+                properties:
+                  repositories:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/RepositorySummary'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /api/v1/repositories/{repository}:
+    parameters:
+      - $ref: '#/components/parameters/RepositoryId'
+    get:
+      operationId: getRepository
+      summary: Get repository details, effective policy, GitLab binding, and metrics
+      responses:
+        '200':
+          description: Repository details
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /api/v1/repositories/{repository}/files:
+    parameters:
+      - $ref: '#/components/parameters/RepositoryId'
+    get:
+      operationId: listFiles
+      summary: List files in a pinned revision
+      parameters:
+        - $ref: '#/components/parameters/Ref'
+        - name: prefix
+          in: query
+          schema:
+            type: string
+            maxLength: 500
+          description: Repository-relative path prefix to filter by.
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+            default: 200
+          description: Maximum number of files to return.
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 100000
+          description: Pagination offset.
+      responses:
+        '200':
+          description: File listing
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [repository_id, commit, files, total, offset, limit, truncated]
+                properties:
+                  repository_id:
+                    type: integer
+                  commit:
+                    type: string
+                  prefix:
+                    type: [string, 'null']
+                  files:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        path:
+                          type: string
+                        bytes:
+                          type: integer
+                  total:
+                    type: integer
+                  offset:
+                    type: integer
+                  limit:
+                    type: integer
+                  truncated:
+                    type: boolean
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /api/v1/repositories/{repository}/file:
+    parameters:
+      - $ref: '#/components/parameters/RepositoryId'
+    get:
+      operationId: readFile
+      summary: Read a bounded line range from a repository file
+      description: Files are limited to 128 KB on disk, reads to 400 lines and 64 KB of output, and secrets are redacted before returning.
+      parameters:
+        - name: path
+          in: query
+          required: true
+          schema:
+            type: string
+            maxLength: 500
+        - $ref: '#/components/parameters/Ref'
+        - name: start_line
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: end_line
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+          description: Defaults to 200 lines from start_line.
+      responses:
+        '200':
+          description: File excerpt
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [repository_id, path, commit, total_lines, start_line, end_line, lines, truncated]
+                properties:
+                  repository_id:
+                    type: integer
+                  path:
+                    type: string
+                  commit:
+                    type: string
+                  total_lines:
+                    type: integer
+                  start_line:
+                    type: integer
+                  end_line:
+                    type: integer
+                  lines:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        line:
+                          type: integer
+                        text:
+                          type: string
+                  truncated:
+                    type: boolean
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '413':
+          description: File exceeds the 128 KB read limit
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /api/v1/repositories/{repository}/diff:
+    parameters:
+      - $ref: '#/components/parameters/RepositoryId'
+    get:
+      operationId: getDiff
+      summary: Get a bounded, redacted diff for refs or a GitLab merge request
+      parameters:
+        - name: base
+          in: query
+          schema:
+            type: string
+            maxLength: 200
+        - name: head
+          in: query
+          schema:
+            type: string
+            maxLength: 200
+        - name: merge_request_iid
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+          description: Use a synchronized GitLab merge request instead of base/head.
+        - name: max_files
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+      responses:
+        '200':
+          description: Diff payload
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [repository_id, base_sha, head_sha, files, total_files, omitted_files]
+                properties:
+                  repository_id:
+                    type: integer
+                  merge_request_iid:
+                    type: [integer, 'null']
+                  base_sha:
+                    type: string
+                  head_sha:
+                    type: string
+                  files:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        path:
+                          type: string
+                        patch:
+                          type: [string, 'null']
+                        binary:
+                          type: boolean
+                        truncated:
+                          type: boolean
+                  total_files:
+                    type: integer
+                  omitted_files:
+                    type: integer
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /api/v1/repositories/{repository}/index:
+    parameters:
+      - $ref: '#/components/parameters/RepositoryId'
+    get:
+      operationId: getIndexStats
+      summary: Prepare and inspect the repository review index
+      parameters:
+        - $ref: '#/components/parameters/Ref'
+      responses:
+        '200':
+          description: Index statistics
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /api/v1/repositories/{repository}/symbols:
+    parameters:
+      - $ref: '#/components/parameters/RepositoryId'
+    get:
+      operationId: findSymbol
+      summary: Find symbol definitions and references
+      parameters:
+        - name: symbol
+          in: query
+          required: true
+          schema:
+            type: string
+            maxLength: 128
+        - $ref: '#/components/parameters/Ref'
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+      responses:
+        '200':
+          description: Symbol locations
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [repository_id, commit, symbol, definitions, references, truncated]
+                properties:
+                  repository_id:
+                    type: integer
+                  commit:
+                    type: string
+                  symbol:
+                    type: string
+                  definitions:
+                    type: array
+                    items:
+                      type: string
+                  definition_count:
+                    type: integer
+                  references:
+                    type: array
+                    items:
+                      type: string
+                  reference_count:
+                    type: integer
+                  truncated:
+                    type: boolean
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /api/v1/repositories/{repository}/runs:
+    parameters:
+      - $ref: '#/components/parameters/RepositoryId'
+    get:
+      operationId: listReviewRuns
+      summary: List dashboard-visible review runs
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200':
+          description: Review runs
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [repository_id, runs, total, offset, limit]
+                properties:
+                  repository_id:
+                    type: integer
+                  runs:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ReviewRunSummary'
+                  total:
+                    type: integer
+                  offset:
+                    type: integer
+                  limit:
+                    type: integer
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+    post:
+      operationId: startReviewRun
+      summary: Queue a review run
+      description: Requires a write-scoped API key and reviewer or admin repository access.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StartRunRequest'
+      responses:
+        '202':
+          description: Review run queued
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [repository_id, status, base_sha, head_sha]
+                properties:
+                  repository_id:
+                    type: integer
+                  id:
+                    type: [string, 'null']
+                    format: uuid
+                  status:
+                    type: string
+                    example: queued
+                  base_sha:
+                    type: string
+                  head_sha:
+                    type: string
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /api/v1/repositories/{repository}/runs/{run}/prior-findings:
+    parameters:
+      - $ref: '#/components/parameters/RepositoryId'
+      - $ref: '#/components/parameters/RunId'
+    get:
+      operationId: getPriorFindings
+      summary: Get unresolved prior AI findings on the same changes
+      responses:
+        '200':
+          description: Prior findings
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [findings]
+                properties:
+                  findings:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Finding'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /api/v1/repositories/{repository}/runs/{run}:
+    parameters:
+      - $ref: '#/components/parameters/RepositoryId'
+      - $ref: '#/components/parameters/RunId'
+    get:
+      operationId: getReviewRun
+      summary: Get a review run with sanitized findings, stages, and context
+      responses:
+        '200':
+          description: Review run detail
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ReviewRunSummary'
+                  - type: object
+                    properties:
+                      stages:
+                        type: object
+                        additionalProperties: true
+                      context:
+                        type: object
+                        additionalProperties: true
+                      errors:
+                        type: object
+                        additionalProperties:
+                          type: string
+                      findings:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Finding'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /api/v1/repositories/{repository}/issues:
+    parameters:
+      - $ref: '#/components/parameters/RepositoryId'
+    get:
+      operationId: listIssues
+      summary: List repository issues
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [open, acknowledge, resolved, dismissed, accepted_risk, under_investigation, reintroduced]
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200':
+          description: Issues
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [repository_id, issues, total, offset, limit]
+                properties:
+                  repository_id:
+                    type: integer
+                  issues:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Issue'
+                  total:
+                    type: integer
+                  offset:
+                    type: integer
+                  limit:
+                    type: integer
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /api/v1/repositories/{repository}/issues/{issue}:
+    parameters:
+      - $ref: '#/components/parameters/RepositoryId'
+      - $ref: '#/components/parameters/IssueId'
+    get:
+      operationId: getIssue
+      summary: Get an issue with observations, lifecycle events, and linked discussions
+      responses:
+        '200':
+          description: Issue detail
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Issue'
+                  - type: object
+                    properties:
+                      observations:
+                        type: array
+                        items:
+                          type: object
+                          additionalProperties: true
+                      events:
+                        type: array
+                        items:
+                          type: object
+                          additionalProperties: true
+                      notes:
+                        type: array
+                        items:
+                          type: object
+                          additionalProperties: true
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+    patch:
+      operationId: updateIssue
+      summary: Update an issue lifecycle state
+      description: Requires a write-scoped API key and reviewer or admin repository access.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateIssueRequest'
+      responses:
+        '200':
+          description: Updated issue
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Issue'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /api/v1/repositories/{repository}/merge-requests:
+    parameters:
+      - $ref: '#/components/parameters/RepositoryId'
+    get:
+      operationId: listMergeRequests
+      summary: List synchronized GitLab merge requests
+      parameters:
+        - name: state
+          in: query
+          schema:
+            type: string
+            enum: [opened, closed, merged]
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200':
+          description: Merge requests
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [repository_id, merge_requests, total, offset, limit]
+                properties:
+                  repository_id:
+                    type: integer
+                  merge_requests:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/MergeRequest'
+                  total:
+                    type: integer
+                  offset:
+                    type: integer
+                  limit:
+                    type: integer
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /api/v1/repositories/{repository}/merge-requests/{iid}:
+    parameters:
+      - $ref: '#/components/parameters/RepositoryId'
+      - $ref: '#/components/parameters/MergeRequestIid'
+    get:
+      operationId: getMergeRequest
+      summary: Get a merge request with runs, notes, and delivery metrics
+      responses:
+        '200':
+          description: Merge request detail
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /api/v1/repositories/{repository}/merge-requests/{iid}/comments:
+    parameters:
+      - $ref: '#/components/parameters/RepositoryId'
+      - $ref: '#/components/parameters/MergeRequestIid'
+    post:
+      operationId: postMergeRequestComment
+      summary: Post a comment to an open GitLab merge request
+      description: |
+        Requires a write-scoped API key, reviewer or admin access, an active GitLab binding
+        with a write token, and GitLab delivery enabled by policy. The body is cleaned and
+        secret-redacted before posting.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [body]
+              properties:
+                body:
+                  type: string
+                  maxLength: 4000
+      responses:
+        '201':
+          description: Comment posted
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [repository_id, merge_request_iid, body]
+                properties:
+                  repository_id:
+                    type: integer
+                  merge_request_iid:
+                    type: integer
+                  note_id:
+                    type: [integer, 'null']
+                  body:
+                    type: string
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '502':
+          description: GitLab request failed
+
+components:
+  securitySchemes:
+    ApiKeyHeader:
+      type: apiKey
+      in: header
+      name: X-API-Key
+      description: User-owned API key created under Workspace settings → API keys.
+    ApiKeyAlias:
+      type: apiKey
+      in: header
+      name: API-Key
+      description: Alias for X-API-Key.
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: API key
+      description: Send an API key as Authorization Bearer. Query-string tokens are rejected.
+
+  parameters:
+    RepositoryId:
+      name: repository
+      in: path
+      required: true
+      schema:
+        type: integer
+    RunId:
+      name: run
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    IssueId:
+      name: issue
+      in: path
+      required: true
+      schema:
+        type: integer
+    MergeRequestIid:
+      name: iid
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+    Ref:
+      name: ref
+      in: query
+      schema:
+        type: string
+        maxLength: 200
+      description: Branch, tag, or commit SHA. Defaults to the repository target branch.
+    Limit:
+      name: limit
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+      description: Maximum number of records to return.
+    Offset:
+      name: offset
+      in: query
+      schema:
+        type: integer
+        minimum: 0
+        maximum: 10000
+      description: Pagination offset.
+
+  responses:
+    Unauthorized:
+      description: Missing, invalid, expired, revoked, or conflicting API key
+    Forbidden:
+      description: The API key is read-only or the owner lacks the required repository role
+    NotFound:
+      description: Resource not found or not accessible to the caller
+    Conflict:
+      description: Repository source, GitLab binding, or policy state does not allow the operation
+    ValidationFailed:
+      description: Request validation failed
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    RateLimited:
+      description: Per-key rate limit exceeded
+      headers:
+        Retry-After:
+          schema:
+            type: integer
+          description: Seconds to wait before retrying
+
+  schemas:
+    Error:
+      type: object
+      required: [message]
+      properties:
+        message:
+          type: string
+        errors:
+          type: object
+          additionalProperties:
+            type: array
+            items:
+              type: string
+
+    RepositorySummary:
+      type: object
+      required: [id, name, organization_id, target, role, source_ready, gitlab_connected, delivery, ai_available]
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        organization_id:
+          type: integer
+        organization:
+          type: [string, 'null']
+        team_id:
+          type: [integer, 'null']
+        team:
+          type: [string, 'null']
+        target:
+          type: string
+        role:
+          type: string
+          enum: [viewer, reviewer, admin]
+        source_ready:
+          type: boolean
+        gitlab_connected:
+          type: boolean
+        delivery:
+          type: object
+          properties:
+            dashboard:
+              type: boolean
+            cli:
+              type: boolean
+            gitlab:
+              type: boolean
+        ai_available:
+          type: boolean
+
+    Finding:
+      type: object
+      properties:
+        source:
+          type: string
+        rule:
+          type: string
+        severity:
+          type: string
+          enum: [critical, high, medium, low]
+        path:
+          type: string
+        line:
+          type: integer
+        title:
+          type: string
+        description:
+          type: string
+        evidence:
+          type: string
+        issue_id:
+          type: [integer, 'null']
+        classification:
+          type: string
+        review_run_id:
+          type: [integer, 'null']
+        sources:
+          type: array
+          items:
+            type: string
+
+    ReviewRunSummary:
+      type: object
+      required: [id, repository_id, status, trigger, base_sha, head_sha, verified, findings_count]
+      properties:
+        id:
+          type: string
+          format: uuid
+        repository_id:
+          type: integer
+        status:
+          type: string
+        trigger:
+          type: string
+        base_sha:
+          type: string
+        head_sha:
+          type: string
+        verified:
+          type: boolean
+        gitlab_status:
+          type: [string, 'null']
+        merge_request_iid:
+          type: [integer, 'null']
+        summary:
+          type: string
+        stages:
+          type: object
+          additionalProperties: true
+        findings_count:
+          type: integer
+        error:
+          type: [string, 'null']
+        created_at:
+          type: [string, 'null']
+          format: date-time
+        updated_at:
+          type: [string, 'null']
+          format: date-time
+
+    Issue:
+      type: object
+      required: [id, status, acknowledged, finding]
+      properties:
+        id:
+          type: integer
+        status:
+          type: string
+        acknowledged:
+          type: boolean
+        finding:
+          $ref: '#/components/schemas/Finding'
+        last_seen_commit:
+          type: [string, 'null']
+        last_seen_at:
+          type: [string, 'null']
+          format: date-time
+
+    MergeRequest:
+      type: object
+      required: [id, iid, title, state, target_branch]
+      properties:
+        id:
+          type: integer
+        iid:
+          type: integer
+        title:
+          type: string
+        state:
+          type: string
+          enum: [opened, closed, merged]
+        target_branch:
+          type: string
+        labels:
+          type: array
+          items:
+            type: string
+        refs:
+          type: [object, 'null']
+          additionalProperties: true
+        merge_sha:
+          type: [string, 'null']
+        remote_updated_at:
+          type: [string, 'null']
+          format: date-time
+        notes_synced_at:
+          type: [string, 'null']
+          format: date-time
+        updated_at:
+          type: [string, 'null']
+          format: date-time
+
+    StartRunRequest:
+      type: object
+      required: [ai, security]
+      properties:
+        ai:
+          type: boolean
+        security:
+          type: boolean
+        head:
+          type: [string, 'null']
+          maxLength: 200
+          description: Commit or ref to review. Defaults to HEAD.
+
+    UpdateIssueRequest:
+      type: object
+      required: [action]
+      properties:
+        action:
+          type: string
+          enum: [acknowledge, open, resolved, dismissed, accepted_risk, under_investigation]
+        reason:
+          type: [string, 'null']
+          maxLength: 500
+          description: Required when action is resolved, dismissed, or accepted_risk.

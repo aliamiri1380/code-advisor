@@ -1,27 +1,29 @@
 name: Deploy
 
 on:
-  push:
-    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
 
 jobs:
   deploy:
     runs-on: ubuntu-latest
-
     steps:
       - name: Deploy to server
-        uses: appleboy/ssh-action@v1
+        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
         with:
           host: ${{ secrets.SERVER_HOST }}
           username: ${{ secrets.SERVER_USER }}
           port: ${{ secrets.SERVER_PORT }}
           key: ${{ secrets.SERVER_SSH_KEY }}
           script: |
+            set -eu
             mkdir -p /home/CodeAdvisor
             cd /home/CodeAdvisor
             git init
             git remote set-url origin "https://github.com/${{ github.repository }}.git" 2>/dev/null || git remote add origin "https://github.com/${{ github.repository }}.git"
             git fetch origin main
             git reset --hard origin/main
-            cd /home
-            docker compose up codeadvisor-app codeadvisor-worker codeadvisor-scheduler --force-recreate -d
+            docker compose up --build --force-recreate -d codeadvisor-app codeadvisor-worker codeadvisor-scheduler

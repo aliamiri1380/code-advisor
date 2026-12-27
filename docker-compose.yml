@@ -4,7 +4,7 @@ x-codeadvisor: &codeadvisor
   build:
     context: .
     dockerfile: Dockerfile
-  image: codeadvisor:local
+  image: ${CODEADVISOR_IMAGE:-codeadvisor:local}
   environment:
     APP_NAME: ${APP_NAME:-CodeAdvisor}
     APP_ENV: ${APP_ENV:-production}
@@ -20,6 +20,7 @@ x-codeadvisor: &codeadvisor
     DB_PASSWORD: ${POSTGRES_PASSWORD:-codeadvisor}
     DB_URL: ""
     SESSION_DRIVER: ${SESSION_DRIVER:-database}
+    SESSION_SECURE_COOKIE: ${SESSION_SECURE_COOKIE:-}
     QUEUE_CONNECTION: ${QUEUE_CONNECTION:-database}
     CODEADVISOR_DNS_OVER_HTTPS: ${CODEADVISOR_DNS_OVER_HTTPS:-false}
     CODEADVISOR_ALLOW_SHARED_AI: ${CODEADVISOR_ALLOW_SHARED_AI:-false}
@@ -31,6 +32,7 @@ x-codeadvisor: &codeadvisor
     CODEADVISOR_AI_PROFILES: ${CODEADVISOR_AI_PROFILES:-{}}
     CODEADVISOR_SEMGREP_CONFIG: ${CODEADVISOR_SEMGREP_CONFIG:-}
     CODEADVISOR_TRIVY_DB_REPOSITORY: ${CODEADVISOR_TRIVY_DB_REPOSITORY:-}
+    CODEADVISOR_MCP_RATE_LIMIT: ${CODEADVISOR_MCP_RATE_LIMIT:-200}
     INERTIA_SSR_ENABLED: ${INERTIA_SSR_ENABLED:-true}
     INERTIA_SSR_URL: http://127.0.0.1:13714
     INERTIA_SSR_TIMEOUT: ${INERTIA_SSR_TIMEOUT:-2}
@@ -77,7 +79,7 @@ services:
     stop_grace_period: 30s
 
   db:
-    image: postgres:18-alpine
+    image: postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-codeadvisor}
       POSTGRES_USER: ${POSTGRES_USER:-codeadvisor}

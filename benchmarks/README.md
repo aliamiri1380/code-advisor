@@ -4,7 +4,7 @@
 
 The **engine v12, index 5** comparison below is the current same-data result: GPT-6.2 Sol at a 48,000-token budget on the five archived public changes. It reaches **84.0% actionable precision and 28.6% distinct-issue recall**, against **48.7% and 30.2%** for the archived CodeRabbit comments. Three of the five AI runs are partial, so recall is a lower bound. The older v3 pilot and its frozen scores remain below for reproduction.
 
-[Engine v12](../packages/review/src/ReviewEngine.php) adds second-hop caller retrieval, language-aware declarations, caller ranking, and optional Gitleaks, Semgrep, OSV, Trivy, and Checkov integration. Scanner adapters remain unexercised against real binaries on this machine because none are installed.
+[Engine v12](../packages/review/src/ReviewEngine.php) adds second-hop caller retrieval, language-aware declarations, caller ranking, and optional Gitleaks, Semgrep, OSV, Trivy, and Checkov integration. The released Docker image bundles all five external scanners (with checksum-verified native binaries). The hosted-model scores below were produced in an environment where only the built-in credential and transport scanners were installed, so they are not directly comparable to runs with external scanners enabled.
 
 With a scripted reviewer, v9 covered all diff batches on all four development changes at both Standard and Deep. Documenso #1141 went from **24/41 files** at Standard and **36/41** at Deep on v8 to **41/41** at both depths. Standard finished all 34 batches across four slices; Deep finished all 18 across two. The scripted reviewer returned a final answer for each batch without asking for more context or proposing findings. This measures diff coverage only.
 
